@@ -16,11 +16,10 @@ export function readInitialDashboardSettings(): DashboardSettings {
     .querySelector<HTMLMetaElement>('meta[name="rateforge-gateway-url"]')
     ?.content.trim();
 
-  const gatewayUrl = storedGatewayUrl
-    ? normaliseGatewayUrl(storedGatewayUrl)
-    : metaGatewayUrl
-      ? normaliseGatewayUrl(metaGatewayUrl)
-      : 'http://localhost:3000';
+  const buildGatewayUrl = import.meta.env.VITE_GATEWAY_URL?.trim();
+  const gatewayUrl = normaliseGatewayUrl(
+    storedGatewayUrl || metaGatewayUrl || buildGatewayUrl || 'http://localhost:3000',
+  );
 
   return {
     gatewayUrl,

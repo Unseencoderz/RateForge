@@ -334,6 +334,7 @@ export class RateForgeClient {
 
 // ── Re-export shared types so consumers don't need a separate import ──────────
 
+export { AlgorithmType } from '@rateforge/types';
 
 export type {
   RateLimitRequest,
