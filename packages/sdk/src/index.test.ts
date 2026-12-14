@@ -48,6 +48,31 @@ describe('RateForgeClient', () => {
     jest.restoreAllMocks();
   });
 
+  describe('quota response decoding', () => {
+    it.each([
+      { allowed: false, reason: 'NO_RULE_MATCHED', limit: null, remaining: null },
+      { allowed: true, reason: 'NO_RULE_MATCHED', limit: 10, remaining: null },
+      { allowed: true, limit: null, remaining: 0 },
+      { allowed: true, limit: null, remaining: null },
+      { allowed: false, limit: 10, remaining: '0' },
+    ])('rejects malformed quota fields %j', async (data) => {
+      fetchMock.mockResolvedValueOnce(Response.json({ success: true, data }));
+      await expect(createLegacyClient().checkLimit(defaultReq)).rejects.toThrow('Invalid quota fields');
+    });
+
+    it.each([
+      { allowed: true, reason: 'NO_RULE_MATCHED', limit: null, remaining: null },
+      { allowed: true, limit: 1, remaining: 0 },
+      { allowed: false, limit: 1, remaining: 0 },
+    ])('decodes valid quota fields %j', async (data) => {
+      const result = { ...data, resetAt: Date.now() };
+      fetchMock.mockResolvedValueOnce(Response.json({ success: true, data: result }));
+      expect(await createLegacyClient().checkLimit(defaultReq)).toEqual({
+        ...result, limit: data.limit ?? Infinity, remaining: data.remaining ?? Infinity,
+      });
+    });
+  });
+
   describe('constructor', () => {
     it('throws if baseUrl is missing', () => {
       expect(() => new RateForgeClient({} as any)).toThrow('baseUrl is required');

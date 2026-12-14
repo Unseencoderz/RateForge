@@ -23,6 +23,9 @@ import type { RuleConfig } from '@rateforge/types';
 const getRulesMock = jest.fn<() => RuleConfig[]>();
 
 jest.mock('../services/rate-limiter.client', () => ({
+  isBlacklisted: async () => false,
+  isWhitelisted: async () => false,
+  checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
   getRules: () => getRulesMock(),
 }));
 

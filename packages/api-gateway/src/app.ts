@@ -4,7 +4,7 @@ import {
   FRONTEND_URL,
   JWT_SECRET,
 } from '@rateforge/config';
-import { HTTP_STATUS_OK, HTTP_STATUS_UNAUTHORIZED } from '@rateforge/types';
+import { encodeRateLimitResult, HTTP_STATUS_OK, HTTP_STATUS_UNAUTHORIZED } from '@rateforge/types';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -26,7 +26,7 @@ import { checkLimit as checkLimitWithLimiter } from './services/rate-limiter.cli
 import { logger } from './utils/logger';
 import { bindRequestContext } from './utils/request-context';
 
-import type { ApiResponse, RateLimitRequest, RateLimitResult } from '@rateforge/types';
+import type { ApiResponse, RateLimitRequest, RateLimitWireResult } from '@rateforge/types';
 import type { Express, NextFunction, Request, Response } from 'express';
 
 interface AdminLoginRequestBody {
@@ -37,8 +37,6 @@ export const app: Express = express();
 app.set('trust proxy', true);
 
 const adminPlaneRouter = express.Router();
-adminPlaneRouter.use(applyRateLimit);
-adminPlaneRouter.use(sendRateLimitResponse);
 adminPlaneRouter.use(adminRouter);
 adminPlaneRouter.use((req: Request, res: Response) => {
   res.status(404).send(`Cannot ${req.method} ${req.originalUrl}`);
@@ -53,15 +51,10 @@ const dataPlaneProxy = createProxyMiddleware({
   },
 });
 
-// ── Core middleware ────────────────────────────────────────────────────────────
 app.use(helmet());
 app.use(cors({ origin: FRONTEND_URL }));
 app.use(express.json());
 
-// ── Request ID middleware ─────────────────────────────────────────────────────
-//
-// Attaches a UUID v4 to `req.id` and sets `X-Request-ID` response header on
-// every request. Downstream middleware and logs use this as the correlation ID.
 app.use(attachRequestId);
 app.use((req, _res, next) => {
   bindRequestContext(
@@ -105,7 +98,6 @@ app.get('/ready', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
-// ── API v1 router ─────────────────────────────────────────────────────────────
 app.post('/api/v1/admin/login', (req: Request, res: Response) => {
   const { passphrase } = req.body as AdminLoginRequestBody;
 
@@ -144,16 +136,15 @@ app.post('/api/v1/check', verifyToken, (req: Request, res: Response, next: NextF
   void (async () => {
     const result = await checkLimitWithLimiter(req.body as RateLimitRequest);
 
-    const body: ApiResponse<RateLimitResult> = {
+    const body: ApiResponse<RateLimitWireResult> = {
       success: true,
-      data: result,
+      data: encodeRateLimitResult(result),
     };
 
     res.status(HTTP_STATUS_OK).json(body);
   })().catch(next);
 });
 
-// Admin routes
 app.use('/api/v1/admin', adminPlaneRouter);
 
 // Generic data-plane: rate-limit first, then forward to the configured target.
@@ -166,12 +157,7 @@ app.use(dataPlaneProxy);
 // ⚠️  Must be the LAST middleware registered.
 app.use(errorHandler);
 
-// ── Startup sequence ──────────────────────────────────────────────────────────
-
 /**
- * Loads rules from disk, validates them, and starts the Redis Pub/Sub
- * hot-reload watcher.
- *
  * Called from server.ts after the HTTP server is listening.
  *
  * The gateway treats `rules.json` as a bootstrap source only.

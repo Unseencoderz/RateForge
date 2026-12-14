@@ -43,6 +43,33 @@ export interface RateLimitResult {
   reason?: string;
 }
 
+/** JSON uses null for the two unlimited quotas on an unmatched request. */
+export type RateLimitWireResult = Omit<RateLimitResult, 'limit' | 'remaining'> & {
+  limit: number | null;
+  remaining: number | null;
+};
+
+export function encodeRateLimitResult(result: RateLimitResult): RateLimitWireResult {
+  return {
+    ...result,
+    limit: result.limit === Infinity ? null : result.limit,
+    remaining: result.remaining === Infinity ? null : result.remaining,
+  };
+}
+
+export function decodeRateLimitResult(result: RateLimitWireResult): RateLimitResult {
+  const { limit, remaining } = result;
+  if (result.allowed === true && result.reason === 'NO_RULE_MATCHED' &&
+      limit === null && remaining === null) {
+    return { ...result, limit: Infinity, remaining: Infinity };
+  }
+  if (typeof limit !== 'number' || !Number.isFinite(limit) ||
+      typeof remaining !== 'number' || !Number.isFinite(remaining)) {
+    throw new Error('Invalid quota fields in rate-limit response');
+  }
+  return { ...result, limit, remaining };
+}
+
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;

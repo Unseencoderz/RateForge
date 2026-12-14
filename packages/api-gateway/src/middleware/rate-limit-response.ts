@@ -47,11 +47,11 @@ export function sendRateLimitResponse(req: Request, res: Response, next: NextFun
   // Infinity arises when no rule matched or when the service failed open.
   // We omit those headers to avoid sending "Infinity" as a header value,
   // which would confuse HTTP clients.
-  if (isFinite(result.limit)) {
+  if (Number.isFinite(result.limit)) {
     res.setHeader('X-RateLimit-Limit', result.limit);
   }
 
-  if (isFinite(result.remaining)) {
+  if (Number.isFinite(result.remaining)) {
     res.setHeader('X-RateLimit-Remaining', result.remaining);
   }
 
@@ -59,7 +59,6 @@ export function sendRateLimitResponse(req: Request, res: Response, next: NextFun
   const resetSeconds = Math.ceil(result.resetAt / 1_000);
   res.setHeader('X-RateLimit-Reset', resetSeconds);
 
-  // Optional ruleId header to aid debugging (safe to expose; no secrets here)
   if (result.ruleId) {
     res.setHeader('X-RateLimit-Rule', result.ruleId);
   }
@@ -105,5 +104,4 @@ export function sendRateLimitResponse(req: Request, res: Response, next: NextFun
       },
     },
   });
-  // Do NOT call next() — the response has been sent.
 }

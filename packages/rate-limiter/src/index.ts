@@ -6,6 +6,7 @@ import { PORT } from '@rateforge/config';
 import {
   HTTP_STATUS_OK,
   HTTP_STATUS_INTERNAL_SERVER_ERROR,
+  encodeRateLimitResult,
   HTTP_STATUS_BAD_REQUEST,
 } from '@rateforge/types';
 import express, { type Express, type Request, type Response } from 'express';
@@ -95,7 +96,7 @@ app.post('/api/v1/check', async (req: Request, res: Response): Promise<void> => 
       recordBlockedRequest(req, result.reason, result.ruleId);
     }
 
-    res.status(HTTP_STATUS_OK).json(result);
+    res.status(HTTP_STATUS_OK).json(encodeRateLimitResult(result));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     getRequestLogger(req).error({

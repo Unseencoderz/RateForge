@@ -21,15 +21,16 @@
  * ```
  */
 
+import { decodeRateLimitResult } from '@rateforge/types';
+
 import type {
   RateLimitRequest,
   RateLimitResult,
+  RateLimitWireResult,
   RuleConfig,
   ApiResponse,
   ResetClientResponse,
 } from '@rateforge/types';
-
-// ── Public types ──────────────────────────────────────────────────────────────
 
 export interface RateForgeClientOptions {
   /**
@@ -67,8 +68,6 @@ export interface SdkError {
 interface LoginResponse {
   token: string;
 }
-
-// ── Internal helpers ──────────────────────────────────────────────────────────
 
 /**
  * Wraps the native `fetch` with a timeout via `AbortController`.
@@ -154,8 +153,6 @@ function isJwtExpired(token: string): boolean {
   }
 }
 
-// ── RateForgeClient ───────────────────────────────────────────────────────────
-
 /**
  * `RateForgeClient`
  *
@@ -185,14 +182,11 @@ export class RateForgeClient {
       throw new Error('[RateForgeClient] passphrase or apiKey is required.');
     }
 
-    // Strip trailing slash so URL concatenation is always consistent.
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     this.passphrase = options.passphrase?.trim() || undefined;
     this.apiKey = options.apiKey?.trim() || undefined;
     this.timeoutMs = options.timeoutMs ?? 5_000;
   }
-
-  // ── Private transport ─────────────────────────────────────────────────────
 
   private headers(token: string): Record<string, string> {
     return {
@@ -299,8 +293,6 @@ export class RateForgeClient {
     return this.request<T>('POST', path, body);
   }
 
-  // ── Public API ────────────────────────────────────────────────────────────
-
   /**
    * Check whether a request is within the rate limit.
    *
@@ -309,7 +301,8 @@ export class RateForgeClient {
    * @throws {SdkError} on network failure or non-2xx gateway response.
    */
   async checkLimit(req: RateLimitRequest): Promise<RateLimitResult> {
-    return this.post<RateLimitResult>('/api/v1/check', req);
+    const result = await this.post<RateLimitWireResult>('/api/v1/check', req);
+    return decodeRateLimitResult(result);
   }
 
   /**
@@ -340,6 +333,7 @@ export class RateForgeClient {
 }
 
 // ── Re-export shared types so consumers don't need a separate import ──────────
+
 
 export type {
   RateLimitRequest,

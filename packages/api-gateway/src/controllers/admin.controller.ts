@@ -13,6 +13,8 @@ import { z } from 'zod';
 import { getRulesPath } from '../config/rules-loader';
 import { persistRulesToStore } from '../config/rules-store';
 import { requireAdmin, verifyToken } from '../middleware/auth';
+import { applyRateLimit } from '../middleware/rate-limit';
+import { sendRateLimitResponse } from '../middleware/rate-limit-response';
 import {
   addToBlacklist,
   addToWhitelist,
@@ -335,6 +337,8 @@ adminRouter.use(express.json());
 
 adminRouter.use(verifyToken);
 adminRouter.use(requireAdmin);
+adminRouter.use(applyRateLimit);
+adminRouter.use(sendRateLimitResponse);
 adminRouter.get('/rules', (req, res, next) => {
   getAdminRules(req, res).catch(next);
 });

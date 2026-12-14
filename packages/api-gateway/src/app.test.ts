@@ -259,6 +259,22 @@ describe('gateway app routing', () => {
     expect(proxyMiddlewareMock).not.toHaveBeenCalled();
   });
 
+  it('rejects unauthenticated admin traffic before checking quota', async () => {
+    expect((await request(app).get('/api/v1/admin/rules')).status).toBe(401);
+    expect(checkLimitMock).not.toHaveBeenCalled();
+  });
+
+  it('charges the authenticated admin identity and tier', async () => {
+    checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+    const res = await request(app).get('/api/v1/admin/rules').set('authorization', 'Bearer admin');
+    expect(res.status).toBe(429);
+    expect(checkLimitMock).toHaveBeenCalledTimes(1);
+    expect(checkLimitMock).toHaveBeenCalledWith(expect.objectContaining({
+      clientId: 'sdk-user',
+      identity: expect.objectContaining({ userId: 'sdk-user', tier: 'pro' }),
+    }));
+  });
+
   it('keeps unknown admin routes local instead of proxying them downstream', async () => {
     const res = await request(app)
       .get('/api/v1/admin/unknown')

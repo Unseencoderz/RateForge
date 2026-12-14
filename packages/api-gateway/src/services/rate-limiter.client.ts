@@ -1,9 +1,10 @@
 import { JWT_SECRET, RATE_LIMITER_URL } from '@rateforge/config';
+import { decodeRateLimitResult } from '@rateforge/types';
 
 import { createInternalServiceHeaders } from '../utils/internal-service-auth';
 import { getRequestContext } from '../utils/request-context';
 
-import type { RateLimitRequest, RateLimitResult, RuleConfig } from '@rateforge/types';
+import type { RateLimitRequest, RateLimitResult, RateLimitWireResult, RuleConfig } from '@rateforge/types';
 
 const DEFAULT_TIMEOUT_MS = 3_000;
 const INTERNAL_SERVICE_NAME = 'api-gateway';
@@ -78,10 +79,11 @@ async function requestJson<T>(path: string, options: JsonRequestOptions<T> = {})
 }
 
 export async function checkLimit(req: RateLimitRequest): Promise<RateLimitResult> {
-  return requestJson<RateLimitResult>('/api/v1/check', {
+  const result = await requestJson<RateLimitWireResult>('/api/v1/check', {
     method: 'POST',
     body: JSON.stringify(req),
   });
+  return decodeRateLimitResult(result);
 }
 
 export async function resetLimit(clientId: string): Promise<number> {
