@@ -43,7 +43,7 @@ const RuleConfigSchema = z
       .nonnegative('burstCapacity must be >= 0')
       .optional(),
 
-    algorithm: AlgorithmTypeSchema,
+    algorithm: AlgorithmTypeSchema.default(AlgorithmType.TOKEN_BUCKET),
 
     enabled: z.boolean(),
     // .strict() causes Zod to reject any key not listed above.

@@ -2,15 +2,11 @@ import { AlgorithmType, REDIS_KEY_PREFIX } from '@rateforge/types';
 
 import { getAlgorithm } from '../algorithms/factory';
 import { createRedisClient } from '../redis/client';
-import { getRequestLogger } from '../utils/logger';
 
 import type { RateLimiterAlgorithm } from '../algorithms/interface';
 import type { RateLimitRequest, RateLimitResult, RuleConfig } from '@rateforge/types';
 
-/**
- * Active rules are cached in-process for fast reads, but the source of truth
- * is the shared Redis rules store populated by the gateway admin workflow.
- */
+// Used until the first shared Redis snapshot is loaded.
 let activeRules: RuleConfig[] = [
   {
     id: 'default',
@@ -19,11 +15,10 @@ let activeRules: RuleConfig[] = [
     windowMs: 60_000,
     maxRequests: 60,
     algorithm: AlgorithmType.TOKEN_BUCKET,
-    enabled: true,
-  },
+    enabled: true
+  }
 ];
 
-/** Replace the active rule set (called by the rules-watcher at runtime). */
 export function setRules(rules: RuleConfig[]): void {
   activeRules = rules;
   algorithmCache.clear();
@@ -40,8 +35,6 @@ export function getRules(): RuleConfig[] {
 }
 
 /**
- * `resetLimit(clientId)`
- *
  * Deletes all Redis rate-limit keys associated with the given `clientId` and
  * evicts the corresponding in-memory algorithm-cache entries.
  *
@@ -61,14 +54,18 @@ export async function resetLimit(clientId: string): Promise<number> {
 
   // Sanitise to prevent glob injection in the SCAN pattern
   const safeClient = clientId.replace(/[*?[\]]/g, '\\$&');
-  const pattern = `${REDIS_KEY_PREFIX}:*:${safeClient}:*`;
+  const pattern    = `${REDIS_KEY_PREFIX}:*:${safeClient}:*`;
 
-  let cursor = '0';
-  let totalDeleted = 0;
-  const BATCH_SIZE = 100;
+  let cursor        = '0';
+  let totalDeleted  = 0;
+  const BATCH_SIZE  = 100;
 
   do {
-    const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', BATCH_SIZE);
+    const [nextCursor, keys] = await redis.scan(
+      cursor,
+      'MATCH', pattern,
+      'COUNT', BATCH_SIZE
+    );
 
     cursor = nextCursor;
 
@@ -85,12 +82,9 @@ export async function resetLimit(clientId: string): Promise<number> {
   // This is safe because the cache contains stateless TokenBucket instances.
   algorithmCache.clear();
 
-  getRequestLogger().info({
-    message: 'Rate limit keys reset for client',
-    event: 'rate_limit.reset_succeeded',
-    clientId,
-    deletedKeys: totalDeleted,
-  });
+  console.info(
+    `[rate-limit-service] resetLimit: deleted ${totalDeleted} key(s) for client "${clientId}"`
+  );
 
   return totalDeleted;
 }
@@ -100,7 +94,10 @@ export async function resetLimit(clientId: string): Promise<number> {
  * Specificity is determined by: endpoint pattern match → tier match → first.
  */
 function matchRule(req: RateLimitRequest): RuleConfig | undefined {
-  const enabled = activeRules.filter((r) => r.enabled);
+  const method = req.method.toUpperCase();
+  const enabled = activeRules.filter(
+    (rule) => rule.enabled && (rule.method === undefined || rule.method.toUpperCase() === method)
+  );
 
   // Sort by endpointPattern length descending so specific routes ('/api/v1/a')
   // are evaluated before wildcards ('*') or shorter prefixes ('/api').
@@ -110,32 +107,33 @@ function matchRule(req: RateLimitRequest): RuleConfig | undefined {
     return b.endpointPattern.length - a.endpointPattern.length;
   });
 
-  // Prefer rules that match the client's tier
   const tierMatch = sorted.find(
     (r) =>
       r.clientTier === req.identity.tier &&
-      (r.endpointPattern === '*' || req.endpoint.startsWith(r.endpointPattern)),
+      (r.endpointPattern === '*' || req.endpoint.startsWith(r.endpointPattern))
   );
   if (tierMatch) return tierMatch;
 
-  // Fall back to the first matching rule that does not require a specific tier
   return sorted.find(
     (r) =>
-      !r.clientTier && (r.endpointPattern === '*' || req.endpoint.startsWith(r.endpointPattern)),
+      !r.clientTier &&
+      (r.endpointPattern === '*' || req.endpoint.startsWith(r.endpointPattern))
   );
 }
 
 /**
  * Build the composite Redis key for multi-dimensional rate limiting.
  *
- * Key pattern: `{REDIS_KEY_PREFIX}:{ruleId}:{userId}:{ip}:{endpoint}`
+ * Key pattern: `{REDIS_KEY_PREFIX}:{ruleId}:{userId}:{ip or @account}:{endpoint}`
  *
  * ⚠️  Changing this pattern invalidates all existing Redis counters.
  *     Document any change in an ADR before modifying.
  */
 function buildKey(req: RateLimitRequest, ruleId: string): string {
   const sanitised = req.endpoint.replace(/\//g, ':').replace(/^:/, '');
-  return `${REDIS_KEY_PREFIX}:${ruleId}:${req.identity.userId}:${req.identity.ip}:${sanitised}`;
+  const { userId, ip } = req.identity;
+  const scope = userId === 'anonymous' ? ip : '@account';
+  return `${REDIS_KEY_PREFIX}:${ruleId}:${userId}:${scope}:${sanitised}`;
 }
 
 /**
@@ -153,8 +151,6 @@ function getOrCreateAlgorithm(rule: RuleConfig): RateLimiterAlgorithm {
 }
 
 /**
- * RateLimitService
- *
  * `checkLimit(req)` is the single entry point used by downstream middleware.
  * It:
  *   1. Selects the best matching rule for the request.
@@ -165,18 +161,19 @@ function getOrCreateAlgorithm(rule: RuleConfig): RateLimiterAlgorithm {
  * If no rule matches, the request is allowed (fail-open by design) and
  * `ruleId` is omitted from the result.
  */
-export async function checkLimit(req: RateLimitRequest): Promise<RateLimitResult> {
+export async function checkLimit(
+  req: RateLimitRequest
+): Promise<RateLimitResult> {
   const rule = matchRule(req);
 
   if (!rule) {
-    // No applicable rule → allow the request and signal the absence of a rule.
     return {
       allowed: true,
       limit: Infinity,
       remaining: Infinity,
       resetAt: req.timestamp + 60_000,
       ruleId: undefined,
-      reason: 'NO_RULE_MATCHED',
+      reason: 'NO_RULE_MATCHED'
     };
   }
 
@@ -187,6 +184,6 @@ export async function checkLimit(req: RateLimitRequest): Promise<RateLimitResult
 
   return {
     ...result,
-    ruleId: rule.id,
+    ruleId: rule.id
   };
 }

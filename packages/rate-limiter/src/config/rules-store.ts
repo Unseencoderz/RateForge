@@ -20,7 +20,7 @@ const RuleConfigSchema = z
     windowMs: z.number().int().positive(),
     maxRequests: z.number().int().positive(),
     burstCapacity: z.number().int().nonnegative().optional(),
-    algorithm: z.nativeEnum(AlgorithmType),
+    algorithm: z.nativeEnum(AlgorithmType).default(AlgorithmType.TOKEN_BUCKET),
     enabled: z.boolean(),
   })
   .strict();

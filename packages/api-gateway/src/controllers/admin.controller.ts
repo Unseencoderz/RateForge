@@ -53,7 +53,7 @@ const RuleConfigBodySchema = z
     windowMs: z.number().int().positive(),
     maxRequests: z.number().int().positive(),
     burstCapacity: z.number().int().nonnegative().optional(),
-    algorithm: z.enum(AlgorithmTypeValues),
+    algorithm: z.enum(AlgorithmTypeValues).default('token_bucket'),
     enabled: z.boolean(),
   })
   .strict();

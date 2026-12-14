@@ -13,8 +13,6 @@ import {
 
 import type { RateLimitRequest, RuleConfig } from '@rateforge/types';
 
-// ── Helper factories ──────────────────────────────────────────────────────────
-
 function makeRequest(overrides: Partial<RateLimitRequest> = {}): RateLimitRequest {
   return {
     clientId:  'user-A',
@@ -40,14 +38,10 @@ function makeRule(overrides: Partial<RuleConfig> = {}): RuleConfig {
   };
 }
 
-// ── Reset state between tests ─────────────────────────────────────────────────
-
 beforeEach(() => {
   // Restore a single permissive default rule so tests start clean
   setRules([makeRule({ id: 'default', maxRequests: 100 })]);
 });
-
-// ── checkLimit — no rule matched ──────────────────────────────────────────────
 
 describe('checkLimit — no rule matched', () => {
   it('returns allowed: true when activeRules is empty', async () => {
@@ -70,17 +64,15 @@ describe('checkLimit — no rule matched', () => {
   });
 });
 
-// ── checkLimit — per-IP isolation ─────────────────────────────────────────────
-
 describe('checkLimit — per-IP isolation', () => {
   it('IP 1.1.1.1 consuming its limit does not block IP 2.2.2.2', async () => {
     setRules([makeRule({ id: 'ip-rule', maxRequests: 2 })]);
 
-    const reqA = makeRequest({ identity: { userId: 'anon', ip: '1.1.1.1', tier: 'free' } });
+    const reqA = makeRequest({ identity: { userId: 'anonymous', ip: '1.1.1.1', tier: 'free' } });
     await checkLimit(reqA);
     await checkLimit(reqA);
 
-    const reqB = makeRequest({ identity: { userId: 'anon', ip: '2.2.2.2', tier: 'free' } });
+    const reqB = makeRequest({ identity: { userId: 'anonymous', ip: '2.2.2.2', tier: 'free' } });
     const result = await checkLimit(reqB);
     expect(result.allowed).toBe(true);
   });
@@ -88,8 +80,8 @@ describe('checkLimit — per-IP isolation', () => {
   it('keys are distinct for different IPs', async () => {
     setRules([makeRule({ id: 'ip-iso', maxRequests: 1 })]);
 
-    const reqA = makeRequest({ identity: { userId: 'anon', ip: '10.0.0.1', tier: 'free' } });
-    const reqB = makeRequest({ identity: { userId: 'anon', ip: '10.0.0.2', tier: 'free' } });
+    const reqA = makeRequest({ identity: { userId: 'anonymous', ip: '10.0.0.1', tier: 'free' } });
+    const reqB = makeRequest({ identity: { userId: 'anonymous', ip: '10.0.0.2', tier: 'free' } });
 
     await checkLimit(reqA); // consume slot for 10.0.0.1
     const resultB = await checkLimit(reqB);
@@ -97,9 +89,17 @@ describe('checkLimit — per-IP isolation', () => {
   });
 });
 
-// ── checkLimit — per-user isolation ──────────────────────────────────────────
-
 describe('checkLimit — per-user isolation', () => {
+  it('shares one budget across IPs and resets that account', async () => {
+    setRules([makeRule({ id: 'account-across-ips', maxRequests: 1 })]);
+    const first = makeRequest();
+    const second = makeRequest({ identity: { ...first.identity, ip: '2.2.2.2' } });
+    expect((await checkLimit(first)).allowed).toBe(true);
+    expect((await checkLimit(second)).allowed).toBe(false);
+    expect(await resetLimit(first.identity.userId)).toBeGreaterThan(0);
+    expect((await checkLimit(second)).allowed).toBe(true);
+  });
+
   it('user-A consuming its limit does not block user-B', async () => {
     setRules([makeRule({ id: 'user-rule', maxRequests: 1 })]);
 
@@ -123,8 +123,6 @@ describe('checkLimit — per-user isolation', () => {
   });
 });
 
-// ── checkLimit — per-route isolation ─────────────────────────────────────────
-
 describe('checkLimit — per-route isolation', () => {
   it('two endpoints build separate counters when endpointPattern differs', async () => {
     setRules([
@@ -142,7 +140,17 @@ describe('checkLimit — per-route isolation', () => {
   });
 });
 
-// ── checkLimit — tier matching ────────────────────────────────────────────────
+it('uses the methodless fallback without charging the GET rule', async () => {
+  setRules([
+    makeRule({ id: 'get-only', endpointPattern: '/api/v1/test', method: 'GET', maxRequests: 1 }),
+    makeRule({ id: 'any-method' }),
+  ]);
+  expect((await checkLimit(makeRequest({ method: 'POST' }))).ruleId).toBe('any-method');
+  expect(await checkLimit(makeRequest({ method: 'get' }))).toMatchObject({
+    allowed: true, ruleId: 'get-only',
+  });
+  expect((await checkLimit(makeRequest())).allowed).toBe(false);
+});
 
 describe('checkLimit — tier matching', () => {
   const freeRule = makeRule({ id: 'free-rule', clientTier: 'free',  maxRequests: 5,   endpointPattern: '*' });
@@ -171,8 +179,6 @@ describe('checkLimit — tier matching', () => {
   });
 });
 
-// ── checkLimit — composite key ────────────────────────────────────────────────
-
 describe('checkLimit — composite key structure', () => {
   it('result ruleId is set to the matched rule id', async () => {
     setRules([makeRule({ id: 'my-rule' })]);
@@ -180,8 +186,6 @@ describe('checkLimit — composite key structure', () => {
     expect(result.ruleId).toBe('my-rule');
   });
 });
-
-// ── resetLimit ────────────────────────────────────────────────────────────────
 
 describe('resetLimit', () => {
   it('returns 0 when no keys exist for the client', async () => {
@@ -213,8 +217,6 @@ describe('resetLimit', () => {
     expect(result.allowed).toBe(true);
   });
 });
-
-// ── setRules / getRules ───────────────────────────────────────────────────────
 
 describe('setRules / getRules', () => {
   it('getRules returns the currently active rules', () => {

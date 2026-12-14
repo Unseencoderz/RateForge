@@ -18,18 +18,18 @@ export class TokenBucketRedis implements RateLimiterAlgorithm {
   }
 
   async check(key: string, cost = 1): Promise<RateLimitResult> {
-    const effectiveCapacity = this.burstCapacity ?? this.capacity;
     const nowMs = Date.now();
     const refillRatePerMs = this.capacity / this.windowMs;
 
     const result = await executeTokenBucket(
       this.redis,
       key,
-      effectiveCapacity,
+      this.capacity,
       refillRatePerMs,
       cost,
       nowMs,
       this.windowMs,
+      this.burstCapacity ?? this.capacity,
     );
 
     return {

@@ -27,8 +27,6 @@ const readFileSyncMock = jest.spyOn(fs, 'readFileSync') as jest.MockedFunction<
 
 import { loadRules, getRulesPath } from './rules-loader';
 
-// ── Fixtures ──────────────────────────────────────────────────────────────────
-
 const VALID_RULE: RuleConfig = {
   id: 'default',
   description: 'Default rule',
@@ -53,8 +51,6 @@ function mockFileError(message: string): void {
   });
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 describe('loadRules (P2-M4-T1)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -66,9 +62,12 @@ describe('loadRules (P2-M4-T1)', () => {
     jest.restoreAllMocks();
   });
 
-  // ── Happy path ─────────────────────────────────────────────────────────────
-
   describe('valid configuration', () => {
+    it('defaults an omitted algorithm to token bucket', () => {
+      mockFile(JSON.stringify([{ ...VALID_RULE, algorithm: undefined }]));
+      expect(loadRules('/fake/rules.json')).toEqual([VALID_RULE]);
+    });
+
     it('returns a typed RuleConfig[] when the file is valid', () => {
       mockFile(VALID_RULES_JSON);
 
@@ -138,8 +137,6 @@ describe('loadRules (P2-M4-T1)', () => {
     });
   });
 
-  // ── File I/O errors ────────────────────────────────────────────────────────
-
   describe('file I/O errors', () => {
     it('throws with a descriptive message when the file does not exist', () => {
       mockFileError('ENOENT: no such file or directory');
@@ -153,8 +150,6 @@ describe('loadRules (P2-M4-T1)', () => {
       expect(() => loadRules('/locked/rules.json')).toThrow(/not found|RULES_PATH/i);
     });
   });
-
-  // ── Invalid JSON ───────────────────────────────────────────────────────────
 
   describe('invalid JSON', () => {
     it('throws when the file contains malformed JSON', () => {
@@ -175,8 +170,6 @@ describe('loadRules (P2-M4-T1)', () => {
       expect(() => loadRules('/fake/rules.json')).toThrow(/schema validation/i);
     });
   });
-
-  // ── Zod schema violations ─────────────────────────────────────────────────
 
   describe('schema validation failures', () => {
     it('throws when id is missing', () => {
@@ -256,7 +249,6 @@ describe('loadRules (P2-M4-T1)', () => {
     });
   });
 
-  // ── Unknown fields rejected (Zod .strict()) ───────────────────────────────
   //
   // Each test below documents a realistic typo that would otherwise be silently
   // swallowed by Zod's default strip mode, producing wrong runtime behaviour.
@@ -329,8 +321,6 @@ describe('loadRules (P2-M4-T1)', () => {
     });
   });
 
-  // ── Duplicate id guard ────────────────────────────────────────────────────
-
   describe('duplicate id detection', () => {
     it('throws when two rules share the same id', () => {
       const dupe = [
@@ -355,8 +345,6 @@ describe('loadRules (P2-M4-T1)', () => {
       expect(result).toHaveLength(2);
     });
   });
-
-  // ── Path resolution ───────────────────────────────────────────────────────
 
   describe('getRulesPath', () => {
     it('returns RULES_PATH env var when set', () => {

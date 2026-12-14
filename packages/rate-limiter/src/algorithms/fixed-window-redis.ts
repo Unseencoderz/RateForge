@@ -5,7 +5,7 @@ import type { Redis } from 'ioredis';
 /**
  * FixedWindowCounter — Redis backend.
  *
- * Uses INCR + EXPIRE (set-on-first-write pattern) for atomicity.
+ * Uses INCR + PEXPIRE (set-on-first-write pattern) for atomicity.
  * A Lua script ensures the counter and TTL are set in a single round-trip.
  *
  * Key pattern: caller supplies the full composite key.
@@ -13,14 +13,13 @@ import type { Redis } from 'ioredis';
 
 const FIXED_WINDOW_SCRIPT = `
 local key      = KEYS[1]
-local limit    = tonumber(ARGV[1])
-local window_s = tonumber(ARGV[2])
+local window_ms = tonumber(ARGV[1])
 
 local count = redis.call('INCR', key)
 if count == 1 then
-  redis.call('EXPIRE', key, window_s)
+  redis.call('PEXPIRE', key, window_ms)
 end
-return count
+return { count, redis.call('PTTL', key) }
 `;
 
 export class FixedWindowRedis implements RateLimiterAlgorithm {
@@ -36,17 +35,13 @@ export class FixedWindowRedis implements RateLimiterAlgorithm {
 
   async check(key: string, _cost = 1): Promise<RateLimitResult> {
     void _cost;
-    const windowS = Math.ceil(this.windowMs / 1_000);
-    const nowMs = Date.now();
-    const resetAt = nowMs + this.windowMs;
-
-    const count = (await this.redis.eval(
+    const [count, ttlMs] = (await this.redis.eval(
       FIXED_WINDOW_SCRIPT,
       1,
       key,
-      String(this.limit),
-      String(windowS),
-    )) as number;
+      String(this.windowMs),
+    )) as [number, number];
+    const resetAt = Date.now() + ttlMs;
 
     if (count <= this.limit) {
       return {
@@ -62,7 +57,7 @@ export class FixedWindowRedis implements RateLimiterAlgorithm {
       limit: this.limit,
       remaining: 0,
       resetAt,
-      retryAfterMs: Math.max(0, resetAt - nowMs),
+      retryAfterMs: ttlMs,
       reason: 'FIXED_WINDOW_EXCEEDED',
     };
   }

@@ -21,3 +21,8 @@ We will use **Redis** as the shared data store for rate limiting counters and me
   - The system now depends on Redis availability; outages or high latency in Redis directly impact request throughput.
   - Local development requires running Redis, adding a small setup cost.
 
+## Amendment — 2026-12-14
+
+Authenticated requests share one budget per account, rule and endpoint across IP addresses. Their Redis keys use `@account` in the IP position. Anonymous requests keep the existing IP-based keys.
+
+On rollout, authenticated accounts start with a fresh shared budget. Existing per-IP balances expire under their original TTLs. During a mixed-version rollout, old and new limiter instances charge separate balances until all instances use the new format.
