@@ -5,9 +5,8 @@ import request from 'supertest';
 
 import type { RateLimitRequest, RateLimitResult } from '@rateforge/types';
 
+const checkPolicyMock = jest.fn<() => Promise<RateLimitResult>>();
 const checkLimitMock = jest.fn<() => Promise<RateLimitResult>>();
-const isBlacklistedMock = jest.fn<() => Promise<boolean>>();
-const isWhitelistedMock = jest.fn<() => Promise<boolean>>();
 const proxyMiddlewareMock = jest.fn((req: any, res: any) => {
   res.status(200).json({
     proxied: true,
@@ -30,13 +29,12 @@ jest.mock('@rateforge/config', () => ({
 }));
 
 jest.mock('./services/rate-limiter.client', () => ({
+  checkPolicy: (...args: any[]) => (checkPolicyMock as any)(...args),
   checkLimit: (...args: any[]) => (checkLimitMock as any)(...args),
   getRules: jest.fn(),
   resetLimit: jest.fn(),
   addToBlacklist: jest.fn(),
   addToWhitelist: jest.fn(),
-  isBlacklisted: (...args: any[]) => (isBlacklistedMock as any)(...args),
-  isWhitelisted: (...args: any[]) => (isWhitelistedMock as any)(...args),
 }));
 
 jest.mock('./middleware/auth', () => ({
@@ -156,14 +154,11 @@ const SDK_CHECK_REQUEST: RateLimitRequest = {
 
 describe('gateway app routing', () => {
   beforeEach(() => {
+    checkPolicyMock.mockReset().mockResolvedValue(ALLOWED_RESULT);
     checkLimitMock.mockReset();
     checkLimitMock.mockResolvedValue(ALLOWED_RESULT);
 
-    isBlacklistedMock.mockReset();
-    isBlacklistedMock.mockResolvedValue(false);
 
-    isWhitelistedMock.mockReset();
-    isWhitelistedMock.mockResolvedValue(false);
 
     proxyMiddlewareMock.mockClear();
   });
@@ -180,6 +175,7 @@ describe('gateway app routing', () => {
       data: ALLOWED_RESULT,
     });
     expect(checkLimitMock).toHaveBeenCalledWith(SDK_CHECK_REQUEST);
+    expect(checkPolicyMock).not.toHaveBeenCalled();
     expect(proxyMiddlewareMock).not.toHaveBeenCalled();
   });
 
@@ -188,6 +184,7 @@ describe('gateway app routing', () => {
 
     expect(res.status).toBe(401);
     expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(checkPolicyMock).not.toHaveBeenCalled();
     expect(proxyMiddlewareMock).not.toHaveBeenCalled();
   });
 
@@ -212,6 +209,7 @@ describe('gateway app routing', () => {
       isAdmin: true,
     });
     expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(checkPolicyMock).not.toHaveBeenCalled();
     expect(proxyMiddlewareMock).not.toHaveBeenCalled();
   });
 
@@ -227,6 +225,7 @@ describe('gateway app routing', () => {
       },
     });
     expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(checkPolicyMock).not.toHaveBeenCalled();
     expect(proxyMiddlewareMock).not.toHaveBeenCalled();
   });
 
@@ -250,7 +249,7 @@ describe('gateway app routing', () => {
   });
 
   it('returns 429 before proxying when generic traffic is blocked', async () => {
-    checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+    checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
     const res = await request(app).get('/api/users');
 
@@ -261,15 +260,16 @@ describe('gateway app routing', () => {
 
   it('rejects unauthenticated admin traffic before checking quota', async () => {
     expect((await request(app).get('/api/v1/admin/rules')).status).toBe(401);
-    expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(checkPolicyMock).not.toHaveBeenCalled();
   });
 
   it('charges the authenticated admin identity and tier', async () => {
-    checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+    checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
     const res = await request(app).get('/api/v1/admin/rules').set('authorization', 'Bearer admin');
     expect(res.status).toBe(429);
-    expect(checkLimitMock).toHaveBeenCalledTimes(1);
-    expect(checkLimitMock).toHaveBeenCalledWith(expect.objectContaining({
+    expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(checkPolicyMock).toHaveBeenCalledTimes(1);
+    expect(checkPolicyMock).toHaveBeenCalledWith(expect.objectContaining({
       clientId: 'sdk-user',
       identity: expect.objectContaining({ userId: 'sdk-user', tier: 'pro' }),
     }), expect.any(AbortSignal));

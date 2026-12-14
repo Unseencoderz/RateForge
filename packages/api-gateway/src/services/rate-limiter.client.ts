@@ -92,6 +92,20 @@ export async function checkLimit(req: RateLimitRequest, signal?: AbortSignal): P
   return decodeRateLimitResult(result);
 }
 
+export async function checkPolicy(req: RateLimitRequest, signal: AbortSignal): Promise<RateLimitResult> {
+  const result = await requestJson<RateLimitWireResult>('/api/v1/policy/check', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    signal,
+  });
+  // The SDK quota-only endpoint does not accept whitelist exemptions.
+  if (result.allowed === true && result.reason === 'WHITELISTED' &&
+      result.limit === null && result.remaining === null) {
+    return { ...result, limit: Infinity, remaining: Infinity };
+  }
+  return decodeRateLimitResult(result);
+}
+
 export async function resetLimit(clientId: string): Promise<number> {
   const data = await requestJson<{ data?: { deletedKeys?: number } }>(`/api/v1/reset/${clientId}`, {
     method: 'POST',

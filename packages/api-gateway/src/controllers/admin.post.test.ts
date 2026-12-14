@@ -28,9 +28,7 @@ jest.mock('../config/rules-store', () => ({
 }));
 
 jest.mock('../services/rate-limiter.client', () => ({
-  isBlacklisted: async () => false,
-  isWhitelisted: async () => false,
-  checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
+  checkPolicy: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
 }));
 
 jest.mock('../middleware/auth', () => ({

@@ -4,9 +4,9 @@
 
 import { PORT } from '@rateforge/config';
 import {
+  encodeRateLimitResult,
   HTTP_STATUS_OK,
   HTTP_STATUS_INTERNAL_SERVER_ERROR,
-  encodeRateLimitResult,
   HTTP_STATUS_BAD_REQUEST,
 } from '@rateforge/types';
 import express, { type Express, type Request, type Response } from 'express';
@@ -20,6 +20,7 @@ import { requireInternalService } from './middleware/internal-auth';
 import { attachRequestId } from './middleware/request-id';
 import { logRequests } from './middleware/request-logger';
 import { createRedisClient, healthCheck } from './redis/client';
+import { BLACKLIST_KEY, WHITELIST_KEY, checkPolicy } from './services/policy.service';
 import { checkLimit, setRules, getRules, resetLimit } from './services/rate-limit.service';
 import { getErrorMeta, getRequestLogger, logger } from './utils/logger';
 import { bindRequestContext } from './utils/request-context';
@@ -41,9 +42,6 @@ app.use((req, _res, next) => {
   );
 });
 app.use(logRequests);
-
-const BLACKLIST_KEY = 'rateforge:blacklist';
-const WHITELIST_KEY = 'rateforge:whitelist';
 
 const RateLimitRequestSchema = z.object({
   clientId: z.string().min(1),
@@ -79,7 +77,7 @@ app.get('/ready', async (_req: Request, res: Response): Promise<void> => {
 
 app.use('/api/v1', requireInternalService);
 
-app.post('/api/v1/check', async (req: Request, res: Response): Promise<void> => {
+async function handleCheck(req: Request, res: Response, policy: boolean): Promise<void> {
   const parsed = RateLimitRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(HTTP_STATUS_BAD_REQUEST).json({
@@ -90,7 +88,10 @@ app.post('/api/v1/check', async (req: Request, res: Response): Promise<void> => 
   }
 
   try {
-    const result = await checkLimit(parsed.data as RateLimitRequest);
+    const request = parsed.data as RateLimitRequest;
+    const disconnected = () => req.aborted || res.destroyed || !!req.socket.destroyed;
+    const result = policy ? await checkPolicy(request, disconnected) : await checkLimit(request);
+    if (!result || disconnected()) return;
 
     if (!result.allowed) {
       recordBlockedRequest(req, result.reason, result.ruleId);
@@ -109,7 +110,10 @@ app.post('/api/v1/check', async (req: Request, res: Response): Promise<void> => 
       error: { code: 'INTERNAL_ERROR', message },
     });
   }
-});
+}
+
+app.post('/api/v1/check', (req, res) => handleCheck(req, res, false));
+app.post('/api/v1/policy/check', (req, res) => handleCheck(req, res, true));
 
 app.post('/api/v1/reset/:clientId', async (req: Request, res: Response): Promise<void> => {
   const { clientId } = req.params;

@@ -17,9 +17,7 @@ import request from 'supertest';
 const resetLimitMock = jest.fn<() => Promise<number>>();
 
 jest.mock('../services/rate-limiter.client', () => ({
-  isBlacklisted: async () => false,
-  isWhitelisted: async () => false,
-  checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
+  checkPolicy: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
   resetLimit: (...args: any[]) => (resetLimitMock as any)(...args),
 }));
 

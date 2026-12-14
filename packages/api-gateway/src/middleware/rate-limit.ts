@@ -1,6 +1,6 @@
 import { AlgorithmType } from '@rateforge/types';
 
-import { checkLimit, isBlacklisted, isWhitelisted } from '../services/rate-limiter.client';
+import { checkPolicy } from '../services/rate-limiter.client';
 import { getErrorMeta, getRequestLogger } from '../utils/logger';
 
 import type { RateLimitRequest, RateLimitResult } from '@rateforge/types';
@@ -69,38 +69,7 @@ export async function applyRateLimit(
   res.once('close', onClose);
 
   try {
-    const clientIp = identity.ip;
-    const [blacklisted, whitelisted] = await Promise.all([
-      isBlacklisted(clientIp, controller.signal),
-      isWhitelisted(clientIp, controller.signal),
-    ]);
-
-    if (controller.signal.aborted || res.destroyed) return;
-    if (blacklisted) {
-      req.rateLimitResult = {
-        allowed: false,
-        limit: 0,
-        remaining: 0,
-        resetAt: rlRequest.timestamp + 60_000,
-        reason: 'BLACKLISTED',
-      };
-      next();
-      return;
-    }
-
-    if (whitelisted) {
-      req.rateLimitResult = {
-        allowed: true,
-        limit: Infinity,
-        remaining: Infinity,
-        resetAt: rlRequest.timestamp + 60_000,
-        reason: 'WHITELISTED',
-      };
-      next();
-      return;
-    }
-
-    const result = await checkLimit(rlRequest, controller.signal);
+    const result = await checkPolicy(rlRequest, controller.signal);
     if (controller.signal.aborted || res.destroyed) return;
     req.rateLimitResult = result;
   } catch (err) {

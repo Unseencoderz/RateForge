@@ -7,7 +7,7 @@
  *
  * Strategy
  * ─────────
- * • `checkLimit` (RateLimitService) is mocked at the module level so tests
+ * • The gateway's `checkPolicy` client is mocked at the module level so tests
  *   never need a real Redis connection or JWT.
  * • `req.clientIdentity` is injected directly by a lightweight stub middleware
  *   instead of running the real JWT middleware — this keeps each piece
@@ -27,22 +27,16 @@ import type { RateLimitResult } from '@rateforge/types';
 
 // ── Module mock: replace RateLimitService with a controllable stub ───────────
 
-const checkLimitMock = jest.fn<() => Promise<RateLimitResult>>();
-const isBlacklistedMock = jest.fn<() => Promise<boolean>>();
-const isWhitelistedMock = jest.fn<() => Promise<boolean>>();
+const checkPolicyMock = jest.fn<() => Promise<RateLimitResult>>();
 
 jest.mock('../services/rate-limiter.client', () => ({
-  checkLimit: (...args: any[]) => (checkLimitMock as any)(...args),
-  isBlacklisted: (...args: any[]) => (isBlacklistedMock as any)(...args),
-  isWhitelisted: (...args: any[]) => (isWhitelistedMock as any)(...args),
+  checkPolicy: (...args: any[]) => (checkPolicyMock as any)(...args),
 }));
 
 // ── Import AFTER mock registration ───────────────────────────────────────────
 
 import { applyRateLimit } from './rate-limit';
 import { sendRateLimitResponse } from './rate-limit-response';
-
-// ── Shared test fixtures ─────────────────────────────────────────────────────
 
 const FIXED_NOW = 1_700_000_000_000; // fixed epoch ms for deterministic assertions
 const WINDOW_MS = 60_000;
@@ -66,8 +60,6 @@ const BLOCKED_RESULT: RateLimitResult = {
   ruleId: 'default',
   reason: 'TOKEN_BUCKET_EXHAUSTED',
 };
-
-// ── Helper: build a minimal Express app with the two middlewares under test ──
 
 function buildApp() {
   const app = express();
@@ -94,15 +86,9 @@ function buildApp() {
   return app;
 }
 
-// ── Tests ────────────────────────────────────────────────────────────────────
-
 describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
   beforeEach(() => {
-    checkLimitMock.mockReset();
-    isBlacklistedMock.mockReset();
-    isWhitelistedMock.mockReset();
-    isBlacklistedMock.mockResolvedValue(false);
-    isWhitelistedMock.mockResolvedValue(false);
+    checkPolicyMock.mockReset();
     jest.spyOn(Date, 'now').mockReturnValue(FIXED_NOW);
   });
 
@@ -110,11 +96,9 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     jest.restoreAllMocks();
   });
 
-  // ── Allowed requests ───────────────────────────────────────────────────────
-
   describe('allowed request', () => {
     it('returns HTTP 200 and reaches the route handler', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -123,7 +107,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Limit to the rule limit', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -131,7 +115,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Remaining to remaining tokens', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -139,7 +123,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Reset to epoch seconds (not milliseconds)', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -147,7 +131,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Rule to the matched rule id', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -155,7 +139,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('does NOT set Retry-After header', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -163,11 +147,9 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
   });
 
-  // ── Blocked requests ───────────────────────────────────────────────────────
-
   describe('blocked request', () => {
     it('returns HTTP 429', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -175,7 +157,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('does NOT reach the route handler', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -184,7 +166,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('returns a structured ApiResponse body with code RATE_LIMIT_EXCEEDED', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -194,7 +176,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('includes retryAfterMs in the response body', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -202,7 +184,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('includes limit, remaining, and resetAt in error details', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -213,7 +195,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Limit header', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -221,7 +203,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Remaining to 0', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -229,7 +211,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Reset to epoch seconds', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -237,7 +219,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets Retry-After header in integer seconds (ceiling of retryAfterMs / 1000)', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -246,7 +228,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('sets X-RateLimit-Rule header', async () => {
-      checkLimitMock.mockResolvedValueOnce(BLOCKED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(BLOCKED_RESULT);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -254,11 +236,9 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
   });
 
-  // ── Fail-open: RateLimitService throws ────────────────────────────────────
-
   describe('when RateLimitService throws (Redis down)', () => {
     it('is fail-open: returns HTTP 200 and reaches the route handler', async () => {
-      checkLimitMock.mockRejectedValueOnce(new Error('Redis ECONNREFUSED'));
+      checkPolicyMock.mockRejectedValueOnce(new Error('Redis ECONNREFUSED'));
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -267,7 +247,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('does not set Retry-After header on fail-open', async () => {
-      checkLimitMock.mockRejectedValueOnce(new Error('Redis ECONNREFUSED'));
+      checkPolicyMock.mockRejectedValueOnce(new Error('Redis ECONNREFUSED'));
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -275,35 +255,32 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
   });
 
-  // ── Blacklist / Whitelist behaviour ───────────────────────────────────────
-
   describe('blacklist / whitelist checks', () => {
-    it('blacklisted IP returns HTTP 403 and does not call checkLimit()', async () => {
-      isBlacklistedMock.mockResolvedValueOnce(true);
-      isWhitelistedMock.mockResolvedValueOnce(false);
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+    it('returns 403 for a blacklist decision', async () => {
+      checkPolicyMock.mockResolvedValueOnce({
+        allowed: false, limit: 0, remaining: 0, resetAt: RESET_AT, reason: 'BLACKLISTED',
+      });
 
       const res = await request(buildApp()).get('/api/v1/test');
 
       expect(res.status).toBe(403);
       expect(res.body.success).toBe(false);
       expect(res.body.error.code).toBe('FORBIDDEN');
-      expect(checkLimitMock).not.toHaveBeenCalled();
+      expect(checkPolicyMock).toHaveBeenCalledTimes(1);
     });
 
-    it('whitelisted IP bypasses checkLimit() and reaches handler', async () => {
-      isBlacklistedMock.mockResolvedValueOnce(false);
-      isWhitelistedMock.mockResolvedValueOnce(true);
+    it('passes an unlimited whitelist decision through to the handler', async () => {
+      checkPolicyMock.mockResolvedValueOnce({
+        allowed: true, limit: Infinity, remaining: Infinity, resetAt: RESET_AT, reason: 'WHITELISTED',
+      });
 
       const res = await request(buildApp()).get('/api/v1/test');
 
       expect(res.status).toBe(200);
       expect(res.body.message).toBe('reached handler');
-      expect(checkLimitMock).not.toHaveBeenCalled();
+      expect(checkPolicyMock).toHaveBeenCalledTimes(1);
     });
   });
-
-  // ── No-rule-matched: Infinity headers omitted ──────────────────────────────
 
   describe('when no rule matched (limit = Infinity)', () => {
     const noRuleResult: RateLimitResult = {
@@ -315,7 +292,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     };
 
     it('returns HTTP 200', async () => {
-      checkLimitMock.mockResolvedValueOnce(noRuleResult);
+      checkPolicyMock.mockResolvedValueOnce(noRuleResult);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -323,7 +300,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('omits X-RateLimit-Limit header (avoids sending "Infinity" to clients)', async () => {
-      checkLimitMock.mockResolvedValueOnce(noRuleResult);
+      checkPolicyMock.mockResolvedValueOnce(noRuleResult);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -331,7 +308,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('omits X-RateLimit-Remaining header', async () => {
-      checkLimitMock.mockResolvedValueOnce(noRuleResult);
+      checkPolicyMock.mockResolvedValueOnce(noRuleResult);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -339,7 +316,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
 
     it('still sets X-RateLimit-Reset', async () => {
-      checkLimitMock.mockResolvedValueOnce(noRuleResult);
+      checkPolicyMock.mockResolvedValueOnce(noRuleResult);
 
       const res = await request(buildApp()).get('/api/v1/test');
 
@@ -347,12 +324,10 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
   });
 
-  // ── Sequential requests: bucket depletion ─────────────────────────────────
-
   describe('sequential requests reflecting real bucket depletion', () => {
     it('allows requests while tokens remain then blocks on exhaustion', async () => {
       // Simulate a client that has one token left, then exhausts it
-      checkLimitMock
+      checkPolicyMock
         .mockResolvedValueOnce({
           allowed: true,
           limit: 2,
@@ -394,20 +369,18 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
     });
   });
 
-  // ── clientId derivation: userId vs IP ────────────────────────────────────
-
   describe('clientId derivation passed to RateLimitService', () => {
     it('uses userId from clientIdentity as the clientId', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       await request(buildApp()).get('/api/v1/test');
 
-      const rlReq = (checkLimitMock as jest.Mock).mock.calls[0][0] as any;
+      const rlReq = (checkPolicyMock as jest.Mock).mock.calls[0][0] as any;
       expect(rlReq.clientId).toBe('user-integration-test');
     });
 
     it('uses IP as clientId when clientIdentity is absent (anonymous)', async () => {
-      checkLimitMock.mockResolvedValueOnce(ALLOWED_RESULT);
+      checkPolicyMock.mockResolvedValueOnce(ALLOWED_RESULT);
 
       const anonApp = express();
       // No clientIdentity stub — simulates a request that bypassed auth
@@ -417,7 +390,7 @@ describe('P2-M3-T3 · Rate limit middleware integration (Supertest)', () => {
 
       await request(anonApp).get('/api/v1/test');
 
-      const rlReq = (checkLimitMock as jest.Mock).mock.calls[0][0] as any;
+      const rlReq = (checkPolicyMock as jest.Mock).mock.calls[0][0] as any;
       // clientId falls back to IP (Express test runner uses ::ffff:127.0.0.1 or similar)
       expect(typeof rlReq.clientId).toBe('string');
       expect(rlReq.clientId.length).toBeGreaterThan(0);

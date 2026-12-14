@@ -6,9 +6,7 @@ const addToBlacklistMock = jest.fn<() => Promise<void>>().mockResolvedValue(unde
 const addToWhitelistMock = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
 
 jest.mock('../services/rate-limiter.client', () => ({
-  isBlacklisted: async () => false,
-  isWhitelisted: async () => false,
-  checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
+  checkPolicy: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
   addToBlacklist:   (...args: any[]) => (addToBlacklistMock as any)(...args),
   addToWhitelist:   (...args: any[]) => (addToWhitelistMock as any)(...args),
 }));

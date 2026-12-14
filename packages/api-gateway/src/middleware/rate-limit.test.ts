@@ -5,12 +5,10 @@ import { applyRateLimit } from './rate-limit';
 
 import type { RateLimitResult } from '@rateforge/types';
 
-const checkLimitMock = jest.fn<(req: unknown, signal: AbortSignal) => Promise<RateLimitResult>>();
+const checkPolicyMock = jest.fn<(req: unknown, signal: AbortSignal) => Promise<RateLimitResult>>();
 
 jest.mock('../services/rate-limiter.client', () => ({
-  isBlacklisted: async () => false,
-  isWhitelisted: async () => false,
-  checkLimit:    (...args: any[]) => (checkLimitMock as any)(...args),
+  checkPolicy:    (...args: any[]) => (checkPolicyMock as any)(...args),
 }));
 
 function createMockReq(overrides: Record<string, unknown> = {}) {
@@ -33,14 +31,14 @@ const createNext = () => jest.fn();
 
 describe('applyRateLimit middleware (P2-M3-T1)', () => {
   beforeEach(() => {
-    checkLimitMock.mockReset();
+    checkPolicyMock.mockReset();
     jest.clearAllMocks();
   });
 
   it('skips policy work on an already closed connection', async () => {
     const next = createNext();
     await applyRateLimit(createMockReq({ aborted: true }), createMockRes(), next);
-    expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(checkPolicyMock).not.toHaveBeenCalled();
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -57,18 +55,16 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
       });
 
     for (let i = 0; i < 25; i++) {
-      checkLimitMock.mockImplementationOnce(pending);
+      checkPolicyMock.mockImplementationOnce(pending);
       const req = createMockReq();
       const work = applyRateLimit(req, res, next);
-      await Promise.resolve();
-      await Promise.resolve();
       res.emit('close');
       await work;
       expect(req.rateLimitResult).toBeUndefined();
       expect(res.listenerCount('close')).toBe(0);
     }
     expect(cancelled).toHaveBeenCalledTimes(25);
-    expect(checkLimitMock).toHaveBeenCalledTimes(25);
+    expect(checkPolicyMock).toHaveBeenCalledTimes(25);
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -76,13 +72,13 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
     const req = createMockReq();
     const res = createMockRes();
     const next = createNext();
-    checkLimitMock.mockImplementationOnce((_request, signal) =>
+    checkPolicyMock.mockImplementationOnce((_request, signal) =>
       new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         res.emit('close');
       }));
     await applyRateLimit(req, res, next);
-    expect(checkLimitMock).toHaveBeenCalledTimes(1);
+    expect(checkPolicyMock).toHaveBeenCalledTimes(1);
     expect(req.rateLimitResult).toBeUndefined();
     expect(next).not.toHaveBeenCalled();
     expect(res.listenerCount('close')).toBe(0);
@@ -92,7 +88,7 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
     const res = createMockRes();
     const req = createMockReq();
     const next = createNext();
-    checkLimitMock.mockResolvedValueOnce({ allowed: true, limit: 1, remaining: 0, resetAt: 1 });
+    checkPolicyMock.mockResolvedValueOnce({ allowed: true, limit: 1, remaining: 0, resetAt: 1 });
     const work = applyRateLimit(req, res, next);
     res.emit('close');
     await work;
@@ -108,7 +104,7 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
       resetAt: Date.now() + 60_000,
       ruleId: 'default'
     };
-    checkLimitMock.mockResolvedValueOnce(allowed);
+    checkPolicyMock.mockResolvedValueOnce(allowed);
 
     const req = createMockReq();
     const res = createMockRes();
@@ -133,7 +129,7 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
       ruleId: 'default',
       reason: 'TOKEN_BUCKET_EXHAUSTED'
     };
-    checkLimitMock.mockResolvedValueOnce(denied);
+    checkPolicyMock.mockResolvedValueOnce(denied);
 
     const req = createMockReq();
     const res = createMockRes();
@@ -148,7 +144,7 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
   });
 
   it('does NOT send any HTTP response regardless of the rate-limit decision', async () => {
-    checkLimitMock.mockResolvedValueOnce({
+    checkPolicyMock.mockResolvedValueOnce({
       allowed: false,
       limit: 1,
       remaining: 0,
@@ -172,7 +168,7 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
   });
 
   it('uses userId as clientId when clientIdentity is present', async () => {
-    checkLimitMock.mockResolvedValueOnce({
+    checkPolicyMock.mockResolvedValueOnce({
       allowed: true, limit: 60, remaining: 59, resetAt: Date.now() + 60_000
     });
 
@@ -181,12 +177,12 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
 
     await applyRateLimit(req, createMockRes(), next);
 
-    const rlReq = (checkLimitMock as jest.Mock).mock.calls[0][0] as { clientId: string };
+    const rlReq = (checkPolicyMock as jest.Mock).mock.calls[0][0] as { clientId: string };
     expect(rlReq.clientId).toBe('u-999');
   });
 
   it('falls back to IP as clientId when clientIdentity is absent (anonymous)', async () => {
-    checkLimitMock.mockResolvedValueOnce({
+    checkPolicyMock.mockResolvedValueOnce({
       allowed: true, limit: 60, remaining: 59, resetAt: Date.now() + 60_000
     });
 
@@ -195,12 +191,12 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
 
     await applyRateLimit(req, createMockRes(), next);
 
-    const rlReq = (checkLimitMock as jest.Mock).mock.calls[0][0] as { clientId: string };
+    const rlReq = (checkPolicyMock as jest.Mock).mock.calls[0][0] as { clientId: string };
     expect(rlReq.clientId).toBe('10.0.0.1');
   });
 
   it('is fail-open: attaches an allowed result and calls next() when RateLimitService throws', async () => {
-    checkLimitMock.mockRejectedValueOnce(new Error('Redis connection refused'));
+    checkPolicyMock.mockRejectedValueOnce(new Error('Redis connection refused'));
 
     const req = createMockReq();
     const next = createNext();
