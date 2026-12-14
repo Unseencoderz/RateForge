@@ -8,17 +8,14 @@ RUN corepack enable && corepack prepare pnpm@10.32.1 --activate
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch
 
-# 2. Copy the REST of the monorepo (respects .dockerignore)
 COPY . .
 
 # 3. Install offline (uses the fetched store, guarantees full workspace integrity)
 ENV CI=true
 RUN pnpm install --offline --frozen-lockfile --ignore-scripts
 
-# 4. Build only the rate-limiter and its dependencies
 RUN pnpm --filter @rateforge/rate-limiter... build
 
-# 5. Deploy the isolated package for production
 RUN pnpm deploy --filter @rateforge/rate-limiter --prod /prod/rate-limiter
 
 FROM node:22.14-alpine AS runner

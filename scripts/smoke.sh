@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-TASK=$1
+TASK=${1:-}
 
 GATEWAY_URL="${GATEWAY_URL:-http://localhost:3000}"
 
@@ -17,6 +17,22 @@ if [[ -z "$TASK" ]]; then
   echo "Missing task id."
   echo "Example: bash scripts/smoke.sh P2-M5-T5"
   exit 2
+fi
+
+if [[ "$TASK" == "P2-M1-T4" ]]; then
+  for endpoint in health ready; do
+    url="${GATEWAY_URL%/}/$endpoint"
+    if ! status=$(curl --silent --show-error --output /dev/null --max-time 5 --write-out '%{http_code}' "$url"); then
+      echo "FAIL /$endpoint: request failed" >&2
+      exit 1
+    fi
+    if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+      echo "FAIL /$endpoint: HTTP $status" >&2
+      exit 1
+    fi
+    echo "PASS /$endpoint: HTTP $status"
+  done
+  exit 0
 fi
 
 TOKEN="$(
@@ -62,7 +78,6 @@ curl_json() {
     exit 1
   fi
 
-  # Validate JSON
   node -e "JSON.parse(require('fs').readFileSync(0,'utf8'))" <<<"$body" >/dev/null
   printf '%s' "$body"
 }
@@ -88,12 +103,6 @@ case $TASK in
       console.log('req 3:', b.consume('test', 1).allowed);   // true
       console.log('req 4:', b.consume('test', 1).allowed);   // false — blocked
     "
-    ;;
-
-  P2-M1-T4)
-    echo "Testing health endpoints..."
-    curl -sf http://localhost:3000/health && echo "✅ /health OK" || echo "❌ /health FAIL"
-    curl -sf http://localhost:3000/ready  && echo "✅ /ready OK"  || echo "❌ /ready FAIL"
     ;;
 
   P2-M3-T1|P2-M3-T2|P2-M3-T3)
@@ -211,7 +220,6 @@ case $TASK in
         apiKey: process.env.JWT_SECRET    || 'dev-secret',
       });
       console.log('RateForgeClient instantiated OK');
-      // Verify constructor guards
       try {
         new RateForgeClient({ baseUrl: '', apiKey: 'x' });
         process.exit(1); // should not reach here
