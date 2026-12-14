@@ -2,24 +2,38 @@
 
 The gateway owns public HTTP routing and rule publication. The limiter owns quota decisions. Redis holds shared state. The [dashboard](../packages/dashboard/src/) and [SDK](../packages/sdk/src/index.ts) use the gateway. The downstream application runs separately.
 
-```text
-Browser or SDK --> gateway --> signed limiter request --> Redis lists and counters
-                      |                                    ^
-                      +--> Redis rule snapshot + updates --+-- limiter readers
-                      +--> downstream (allowed proxy requests only)
+```mermaid
+flowchart LR
+    Client[Browser or SDK] -->|HTTP| Gateway[API gateway]
+    Gateway -->|Allowed proxy traffic| App[Downstream application]
+    Gateway -->|Signed policy or quota check| Limiter[Rate limiter]
+
+    subgraph Redis[Redis]
+        Lists[(IP lists)]
+        Counters[(Quota counters)]
+        Rules[(Active rule snapshot)]
+        Updates[Rule update channel]
+    end
+
+    Limiter -->|Check policy| Lists
+    Limiter -->|Check and debit quota| Counters
+    Gateway -->|Seed or replace rules| Rules
+    Gateway -->|Publish change| Updates
+    Updates -.->|Notify replicas| Limiter
+    Limiter -->|Reload rules| Rules
 ```
 
 ## Request paths
 
 The [gateway route order](../packages/api-gateway/src/app.ts) determines which identity and checks apply.
 
-| Path | Identity and decision |
-| --- | --- |
-| Health, readiness and metrics | Local handlers run before proxy policy. Restrict access at the network boundary. |
-| `POST /api/v1/admin/login` | Exchanges the passphrase for a seven-day admin JWT before admin policy. |
-| Other [admin routes](../packages/api-gateway/src/controllers/admin.controller.ts) | Verify JWT and admin privileges, apply policy, then dispatch. Unknown admin paths stay local. |
-| `POST /api/v1/check` | Verify the bearer token and forward the submitted identity and endpoint for a quota-only check. The caller supplies the subject. Read `allowed` even on HTTP 200. This call can consume quota and skips IP lists. |
-| Remaining proxy traffic | Apply policy before forwarding. Generic requests use anonymous IP identity by default. A bearer header here does not authenticate the downstream user. |
+| Path                                                                              | Identity and decision                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health, readiness and metrics                                                     | Local handlers run before proxy policy. Restrict access at the network boundary.                                                                                                                                  |
+| `POST /api/v1/admin/login`                                                        | Exchanges the passphrase for a seven-day admin JWT before admin policy.                                                                                                                                           |
+| Other [admin routes](../packages/api-gateway/src/controllers/admin.controller.ts) | Verify JWT and admin privileges, apply policy, then dispatch. Unknown admin paths stay local.                                                                                                                     |
+| `POST /api/v1/check`                                                              | Verify the bearer token and forward the submitted identity and endpoint for a quota-only check. The caller supplies the subject. Read `allowed` even on HTTP 200. This call can consume quota and skips IP lists. |
+| Remaining proxy traffic                                                           | Apply policy before forwarding. Generic requests use anonymous IP identity by default. A bearer header here does not authenticate the downstream user.                                                            |
 
 The gateway trusts proxy headers. Restrict direct access and have the trusted edge overwrite forwarding headers. Enforce application authentication downstream. Internal requests use shared-secret HMAC signatures covering service, timestamp, method and request target including query. The body is outside that signature. Protect the [limiter](../packages/rate-limiter/src/index.ts) with private networking and secure transport.
 

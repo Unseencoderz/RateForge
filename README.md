@@ -14,12 +14,15 @@ The repository includes the following components.
 
 ## Architecture
 
-```text
-Dashboard ── metrics, login, admin ──┐
-SDK ──────── quota check, admin ─────┼─► API gateway ── allowed proxy traffic ─► Your application
-Other HTTP clients ──────────────────┘       │
-                                            ├─ signed HTTP ─► Rate limiter ─► Redis
-                                            └─ rule snapshots and readiness ─► Redis
+```mermaid
+flowchart TD
+    Dashboard[Dashboard] -->|Metrics, login, admin| Gateway[API gateway]
+    SDK[SDK] -->|Quota checks, admin| Gateway
+    Clients[Other HTTP clients] -->|Application requests| Gateway
+    Gateway -->|Allowed proxy traffic| App[Your application]
+    Gateway -->|Signed HTTP| Limiter[Rate limiter]
+    Gateway -->|Rule snapshots and readiness checks| Redis[(Redis)]
+    Limiter -->|IP lists, counters and rules| Redis
 ```
 
 The gateway sends one signed policy request per protected request. The limiter checks both IP lists and, if neither matches, evaluates the applicable quota. The SDK’s explicit quota check follows a separate path. See [architecture and request flows](docs/architecture.md) and the [deployment runbook](docs/deployment-runbook.md).
@@ -83,16 +86,16 @@ Compose starts Redis, the limiter, the gateway and the dashboard. Supply your ow
 
 ### Configuration
 
-| Setting | How to use it |
-| --- | --- |
-| `REDIS_URL` and `RATE_LIMITER_URL` | Use host URLs for native processes. Compose supplies service DNS names and container ports. |
-| `PORT` | One value per Node process. The example shows both services. Explicitly override it for manual startup. |
-| `GATEWAY_PORT`, `LIMITER_PORT`, `REDIS_PORT`, `DASHBOARD_PORT` | Compose host ports default to 3000, 3001, 6379 and 4000. Update browser URLs and CORS when changing them. |
-| `DOWNSTREAM_TARGET_URL` | From Docker Desktop use `http://host.docker.internal:8080` for a host app. Container localhost points to that container. Use a service name for another container on the same network. |
-| `FRONTEND_URL` | Exact dashboard origin for CORS. The gateway defaults to `http://localhost:4000`. |
-| `VITE_GATEWAY_URL` | Browser-reachable build-time default. A saved URL wins, then the HTML meta value, then the build value, then `http://localhost:3000`. |
-| `RULES_PATH` | Optional gateway bootstrap file location. The gateway validates the file at startup and seeds only an absent Redis rules key. |
-| `LOG_LEVEL` and `ALERT_WEBHOOK_URL` | Service logging and optional limiter webhook. The default Compose file does not forward these, `RULES_PATH` or `FRONTEND_URL`. Use a service environment override when needed. |
+| Setting                                                        | How to use it                                                                                                                                                                          |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REDIS_URL` and `RATE_LIMITER_URL`                             | Use host URLs for native processes. Compose supplies service DNS names and container ports.                                                                                            |
+| `PORT`                                                         | One value per Node process. The example shows both services. Explicitly override it for manual startup.                                                                                |
+| `GATEWAY_PORT`, `LIMITER_PORT`, `REDIS_PORT`, `DASHBOARD_PORT` | Compose host ports default to 3000, 3001, 6379 and 4000. Update browser URLs and CORS when changing them.                                                                              |
+| `DOWNSTREAM_TARGET_URL`                                        | From Docker Desktop use `http://host.docker.internal:8080` for a host app. Container localhost points to that container. Use a service name for another container on the same network. |
+| `FRONTEND_URL`                                                 | Exact dashboard origin for CORS. The gateway defaults to `http://localhost:4000`.                                                                                                      |
+| `VITE_GATEWAY_URL`                                             | Browser-reachable build-time default. A saved URL wins, then the HTML meta value, then the build value, then `http://localhost:3000`.                                                  |
+| `RULES_PATH`                                                   | Optional gateway bootstrap file location. The gateway validates the file at startup and seeds only an absent Redis rules key.                                                          |
+| `LOG_LEVEL` and `ALERT_WEBHOOK_URL`                            | Service logging and optional limiter webhook. The default Compose file does not forward these, `RULES_PATH` or `FRONTEND_URL`. Use a service environment override when needed.         |
 
 ### Manual development
 
@@ -143,15 +146,15 @@ Run `bash scripts/smoke.sh P2-M1-T4` for a non-mutating gateway health and readi
 
 ### Public gateway
 
-| Method | Path | Access and result |
-| --- | --- | --- |
-| GET | `/health`, `/ready`, `/metrics` | Liveness, dependency readiness and Prometheus metrics |
-| POST | `/api/v1/admin/login` | Send `{"passphrase":"…"}`. A successful response includes a seven-day JWT in `data.token`. Invalid credentials return 401. |
-| POST | `/api/v1/check` | Bearer JWT. Evaluates the submitted identity and quota only. HTTP 200 can contain `data.allowed: false`. |
-| GET | `/api/v1/admin/rules` | Read the limiter’s active rules |
-| POST | `/api/v1/admin/rules` | Replace the complete ruleset. Returns 201 on persistence and 400 for invalid rules or duplicate IDs. |
-| POST | `/api/v1/admin/reset/:clientId` | Returns `data.clientId` and `data.deletedKeys`. Use the account ID or anonymous IP. |
-| POST | `/api/v1/admin/blacklist`, `/api/v1/admin/whitelist` | Add an IP with `{"ip":"192.0.2.1"}` |
+| Method | Path                                                 | Access and result                                                                                                          |
+| ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`, `/ready`, `/metrics`                      | Liveness, dependency readiness and Prometheus metrics                                                                      |
+| POST   | `/api/v1/admin/login`                                | Send `{"passphrase":"…"}`. A successful response includes a seven-day JWT in `data.token`. Invalid credentials return 401. |
+| POST   | `/api/v1/check`                                      | Bearer JWT. Evaluates the submitted identity and quota only. HTTP 200 can contain `data.allowed: false`.                   |
+| GET    | `/api/v1/admin/rules`                                | Read the limiter’s active rules                                                                                            |
+| POST   | `/api/v1/admin/rules`                                | Replace the complete ruleset. Returns 201 on persistence and 400 for invalid rules or duplicate IDs.                       |
+| POST   | `/api/v1/admin/reset/:clientId`                      | Returns `data.clientId` and `data.deletedKeys`. Use the account ID or anonymous IP.                                        |
+| POST   | `/api/v1/admin/blacklist`, `/api/v1/admin/whitelist` | Add an IP with `{"ip":"192.0.2.1"}`                                                                                        |
 
 Admin operations after login require a valid JWT and admin privileges, then apply policy. Missing or invalid credentials return 401, missing privileges or blacklist membership return 403, and quota denials return 429 with `Retry-After`. A whitelist match bypasses quota. Unknown admin paths stay local. Generic proxy requests use anonymous IP policy unless an upstream middleware has populated an identity. The proxy does not itself authenticate the downstream application’s users.
 
