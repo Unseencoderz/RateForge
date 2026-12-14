@@ -14,6 +14,12 @@ export const successResponses = new Counter('success_responses');
 export const status429Rate = new Rate('status_429_rate');
 export const status5xxRate = new Rate('status_5xx_rate');
 export const authErrorRate = new Rate('auth_error_rate');
+export const transportErrorRate = new Rate('transport_error_rate');
+export const unexpectedResponseRate = new Rate('unexpected_response_rate');
+export const transportErrors = new Counter('transport_errors');
+export const unexpectedResponses = new Counter('unexpected_responses');
+
+const expectedStatuses = http.expectedStatuses({ min: 200, max: 299 }, 429);
 
 function stripTrailingSlash(value) {
   return value.endsWith('/') ? value.slice(0, -1) : value;
@@ -125,6 +131,8 @@ export function createOptions(name, scenarioConfig, extraThresholds) {
     thresholds: {
       auth_error_rate: ['rate==0'],
       status_5xx_rate: ['rate<0.02'],
+      transport_error_rate: ['rate==0'],
+      unexpected_response_rate: ['rate<0.01'],
       checks: ['rate>0.99'],
       ...(extraThresholds || {}),
     },
@@ -150,6 +158,8 @@ export function runGatewayRequest(options) {
     headers: buildRequestHeaders(ipStrategy, requestOptions.headers),
     tags,
     timeout: targetConfig.timeout,
+    responseCallback: expectedStatuses,
+    redirects: 0,
   };
   const body = requestOptions.body === undefined ? null : requestOptions.body;
   const response =
@@ -157,22 +167,25 @@ export function runGatewayRequest(options) {
       ? http.get(targetConfig.url, params)
       : http.request(method, targetConfig.url, body, params);
 
+  const successful = response.status >= 200 && response.status < 300;
+  const blocked = response.status === 429;
+  const transportFailure = response.status === 0;
+  const unexpected = !successful && !blocked;
+
+  transportErrorRate.add(transportFailure, tags);
+  unexpectedResponseRate.add(unexpected, tags);
+  transportErrors.add(transportFailure ? 1 : 0, tags);
+  unexpectedResponses.add(unexpected ? 1 : 0, tags);
   gatewayRoundTripMs.add(response.timings.duration, tags);
-  status429Rate.add(response.status === 429 ? 1 : 0, tags);
+  status429Rate.add(blocked, tags);
   status5xxRate.add(response.status >= 500 ? 1 : 0, tags);
   authErrorRate.add(response.status === 401 || response.status === 403 ? 1 : 0, tags);
 
-  if (response.status >= 200 && response.status < 300) {
-    successResponses.add(1, tags);
-  }
-
-  if (response.status === 429) {
-    blockedResponses.add(1, tags);
-  }
+  successResponses.add(successful ? 1 : 0, tags);
+  blockedResponses.add(blocked ? 1 : 0, tags);
 
   check(response, {
-    'response is not an auth failure': (res) => res.status !== 401 && res.status !== 403,
-    'response is not a server error': (res) => res.status < 500,
+    'response is 2xx or 429': () => successful || blocked,
   });
 
   return response;
@@ -198,6 +211,11 @@ function buildSummaryPayload(name, data, metadata) {
       iterations: getMetricNumber(data, 'iterations', 'count'),
       httpRequests: getMetricNumber(data, 'http_reqs', 'count'),
       checksRate: getMetricNumber(data, 'checks', 'rate'),
+      httpReqFailedRate: getMetricNumber(data, 'http_req_failed', 'rate'),
+      transportErrors: getMetricNumber(data, 'transport_errors', 'count'),
+      transportErrorRate: getMetricNumber(data, 'transport_error_rate', 'rate'),
+      unexpectedResponses: getMetricNumber(data, 'unexpected_responses', 'count'),
+      unexpectedResponseRate: getMetricNumber(data, 'unexpected_response_rate', 'rate'),
       blockedResponses: getMetricNumber(data, 'blocked_responses', 'count'),
       successResponses: getMetricNumber(data, 'success_responses', 'count'),
       authErrorRate: getMetricNumber(data, 'auth_error_rate', 'rate'),

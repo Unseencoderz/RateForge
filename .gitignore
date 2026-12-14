@@ -8,4 +8,4 @@ coverage
 *.tsbuildinfo
 
 # Generated load-test exports
-load-tests/results/*.json
+/load-tests/results/
