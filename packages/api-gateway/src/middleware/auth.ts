@@ -42,14 +42,9 @@ declare global {
 }
 
 /**
- * JWT auth middleware.
- *
- * Reads the `Authorization: Bearer <token>` header, verifies the JWT using
- * JWT_SECRET, and attaches `req.clientIdentity` for downstream middleware.
- *
- * Returns 401 when:
- * - The header is absent or not in `Bearer <token>` form
- * - The token is expired, revoked, or otherwise invalid
+ * Verify a Bearer JWT with the configured secret and populate user ID, IP and tier.
+ * Missing, malformed, invalid or expired credentials produce 401. No revocation
+ * store is consulted. Admin routes separately require an admin claim or scope.
  */
 export async function verifyToken(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers['authorization'];

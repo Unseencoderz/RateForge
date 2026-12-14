@@ -27,12 +27,7 @@ import type {
 } from '@rateforge/types';
 import type { Request, Response } from 'express';
 
-//
-// Mirrors the Zod schema in rules-loader.ts so that the same constraints
-// that govern the file format also govern the HTTP request body.
-// Using AlgorithmType enum values directly keeps this schema in sync with
-// the shared types package.
-
+// Keep these HTTP choices aligned with the bootstrap and snapshot schemas.
 const AlgorithmTypeValues = [
   'fixed_window',
   'sliding_window',
@@ -65,7 +60,7 @@ function findDuplicateIds(rules: RuleConfig[]): string[] {
 }
 
 /**
- * GET /api/v1/admin/rules
+ * Read the responding limiter’s active rules. A committed edit may still be propagating.
  */
 export async function getAdminRules(_req: Request, res: Response): Promise<void> {
   try {
@@ -164,18 +159,10 @@ export async function postAdminRules(req: Request, res: Response): Promise<void>
 }
 
 /**
- * POST /api/v1/admin/reset/:clientId
- *
- * Deletes all Redis rate-limit keys for the specified client and evicts the
- * in-memory algorithm cache so the client starts fresh on the next request.
- *
- * `:clientId` is the same string used as the `clientId` field in
- * `RateLimitRequest` — typically a `userId` for authenticated clients or an
- * IP address for anonymous clients.
- *
- * Response 200: { deletedKeys: number }
- * Response 400: clientId param missing or empty
- * Response 500: Redis error
+ * Reset matching counters through the limiter. Supply the user ID for an
+ * account or the IP for an anonymous client. A 200 envelope contains
+ * `data.clientId` and `data.deletedKeys`. A blank ID returns 400 and a
+ * limiter request failure returns 500.
  */
 export async function postAdminResetClient(req: Request, res: Response): Promise<void> {
   const { clientId } = req.params;

@@ -25,10 +25,8 @@ function getHeaderValue(header: string | string[] | undefined): string | undefin
 }
 
 /**
- * Request ID middleware.
- *
- * Attaches a UUID v4 to `req.id` and sets the `X-Request-ID` response header
- * on every request. Used as the correlation ID in all logs and metrics.
+ * Reuse a non-empty X-Request-ID or generate a UUID. Default X-Trace-ID to
+ * the request ID. Echo both headers and pass them to the request context.
  */
 export function attachRequestId(req: Request, res: Response, next: NextFunction): void {
   const requestId = getHeaderValue(req.headers['x-request-id']) ?? uuidv4();

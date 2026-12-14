@@ -58,7 +58,7 @@ const RulesFileSchema = z
   .min(1, 'rules.json must contain at least one rule');
 
 /**
- * Returns the absolute path to `rules.json`.
+ * Use RULES_PATH verbatim or resolve the package’s default rules.json.
  *
  * Resolution order:
  *   1. `RULES_PATH` environment variable (override for tests and Docker)
@@ -80,17 +80,9 @@ export function getRulesPath(): string {
 }
 
 /**
- * `loadRules()`
- *
- * Reads the JSON rule configuration file, validates every field against the
- * Zod schema, and returns a fully-typed `RuleConfig[]`.
- *
- * On any failure the process exits immediately with a descriptive error so
- * that misconfigured deployments are caught during startup rather than
- * silently applying wrong limits at runtime.
- *
- * @param rulesPath  Override the file path (used by tests and hot-reload).
- *                   Defaults to `getRulesPath()`.
+ * Read and validate the bootstrap array, rejecting duplicate IDs. Errors
+ * propagate to the startup handler, which logs the failure and exits.
+ * @param rulesPath Optional path override. Defaults to getRulesPath().
  */
 export function loadRules(rulesPath: string = getRulesPath()): RuleConfig[] {
   let raw: string;

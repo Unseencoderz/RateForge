@@ -10,6 +10,7 @@ export function normaliseGatewayUrl(value: string): string {
   return value.trim().replace(/\/+$/, '');
 }
 
+/** Prefer the saved target, then the HTML meta tag, Vite build value and local gateway. */
 export function readInitialDashboardSettings(): DashboardSettings {
   const storedGatewayUrl = window.localStorage.getItem(GATEWAY_URL_STORAGE_KEY)?.trim();
   const metaGatewayUrl = document

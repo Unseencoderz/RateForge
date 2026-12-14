@@ -4,19 +4,24 @@
  * Thin HTTP wrapper around the RateForge API gateway.
  * This package intentionally has zero runtime dependencies beyond
  * `@rateforge/types` — it never imports Express, Redis, or any server-side
- * module. The only transport primitive used is the global `fetch` (Node ≥ 18).
+ * module. Use a runtime with global fetch (the SDK requires Node 20+).
  *
- * Usage:
+ * Example in a server-side ES module with ADMIN_PASSPHRASE set:
  * ```ts
- * import { RateForgeClient } from '@rateforge/sdk';
+ * import { AlgorithmType, RateForgeClient } from '@rateforge/sdk';
  *
  * const client = new RateForgeClient({
  *   baseUrl: 'http://localhost:3000',
- *   passphrase: 'my-enterprise-passphrase',
+ *   passphrase: process.env.ADMIN_PASSPHRASE!,
  * });
- *
- * const result = await client.checkLimit(req);
+ * const result = await client.checkLimit({
+ *   clientId: 'user-123',
+ *   identity: { userId: 'user-123', ip: '127.0.0.1', tier: 'pro' },
+ *   endpoint: '/example', method: 'GET', timestamp: Date.now(),
+ *   algorithm: AlgorithmType.TOKEN_BUCKET,
+ * });
  * const rules  = await client.getRules();
+ * // Only reset disposable test accounts.
  * await client.resetLimit('user-123');
  * ```
  */
@@ -35,17 +40,17 @@ import type {
 export interface RateForgeClientOptions {
   /**
    * Base URL of the RateForge API gateway, e.g. `http://localhost:3000`.
-   * Must NOT include a trailing slash.
+   * The constructor removes one trailing slash.
    */
   baseUrl: string;
 
   /**
-   * Enterprise admin passphrase used to exchange for a short-lived gateway JWT.
+   * Enterprise admin passphrase used to exchange for a seven-day gateway JWT.
    */
   passphrase?: string;
 
   /**
-   * Legacy JWT/API key fallback. When `passphrase` is omitted, this token is
+   * Bearer JWT fallback. When `passphrase` is omitted, this token is
    * forwarded as `Authorization: Bearer <apiKey>`.
    */
   apiKey?: string;
@@ -71,7 +76,7 @@ interface LoginResponse {
 
 /**
  * Wraps the native `fetch` with a timeout via `AbortController`.
- * Always resolves; throws only on genuine network errors.
+ * HTTP status errors resolve here. Abort and network errors reject.
  */
 async function fetchWithTimeout(
   url: string,
@@ -115,7 +120,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
     throw err;
   }
 
-  // `data` is guaranteed to be present when `success === true`.
+  // The quota decoder separately validates the returned quota fields.
   return body.data as T;
 }
 
@@ -154,17 +159,11 @@ function isJwtExpired(token: string): boolean {
 }
 
 /**
- * `RateForgeClient`
- *
- * Thin HTTP client for the RateForge API gateway. Exposes one method per
- * gateway endpoint so callers never construct raw `fetch` calls themselves.
- *
- * Design constraints:
- * - Never imports Express, Redis, or any server-side runtime.
- * - Passphrase mode caches a gateway-issued JWT between calls.
- * - Concurrent callers share a single in-flight authentication exchange.
- * - Error handling: throws a typed `SdkError` object on HTTP or network
- *   failures so callers can discriminate on `.status` or `.body.error.code`.
+ * Gateway client for quota checks, rule reads and client resets.
+ * Passphrase mode shares concurrent login attempts, caches the JWT and
+ * reauthenticates once on 401. A supplied bearer token is not refreshed.
+ * The timeout applies per fetch. HTTP and JSON errors use SdkError objects.
+ * Native transport failures and local validation errors can throw Error instances.
  */
 export class RateForgeClient {
   private readonly baseUrl: string;
@@ -294,11 +293,13 @@ export class RateForgeClient {
   }
 
   /**
-   * Check whether a request is within the rate limit.
+   * Charge the submitted identity’s quota without gateway IP list checks.
+   * Inspect allowed even after HTTP 200. Unmatched null quotas become Infinity.
+   * Invalid quota fields throw an Error.
    *
-   * Maps to: `POST /api/v1/check`
+   * Maps to `POST /api/v1/check`.
    *
-   * @throws {SdkError} on network failure or non-2xx gateway response.
+   * @throws An SDK error for an unsuccessful response, or a native error on transport failure.
    */
   async checkLimit(req: RateLimitRequest): Promise<RateLimitResult> {
     const result = await this.post<RateLimitWireResult>('/api/v1/check', req);
@@ -309,9 +310,10 @@ export class RateForgeClient {
    * Delete all Redis counters for the given clientId so the
    * client starts fresh on its next request.
    *
-   * Maps to: `POST /api/v1/admin/reset/:clientId`
+   * Requires admin access. Supply the account user ID or anonymous IP.
+   * Maps to `POST /api/v1/admin/reset/:clientId`.
    *
-   * @throws {SdkError} on network failure or non-2xx gateway response.
+   * @throws An SDK error for an unsuccessful response, or a native error on transport failure.
    */
   async resetLimit(clientId: string): Promise<ResetClientResponse> {
     if (!clientId || clientId.trim() === '') {
@@ -323,9 +325,9 @@ export class RateForgeClient {
   /**
    * Return the currently active rule set as seen by the gateway.
    *
-   * Maps to: `GET /api/v1/admin/rules`
+   * Requires admin access. Maps to `GET /api/v1/admin/rules`.
    *
-   * @throws {SdkError} on network failure or non-2xx gateway response.
+   * @throws An SDK error for an unsuccessful response, or a native error on transport failure.
    */
   async getRules(): Promise<RuleConfig[]> {
     return this.get<RuleConfig[]>('/api/v1/admin/rules');

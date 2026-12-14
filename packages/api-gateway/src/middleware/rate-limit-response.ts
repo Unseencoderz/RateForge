@@ -5,27 +5,10 @@ import { getRequestLogger } from '../utils/logger';
 import type { Request, Response, NextFunction } from 'express';
 
 /**
- * Rate limit response handler middleware.
- *
- * Must be registered AFTER `applyRateLimit` in the middleware
- * pipeline so that `req.rateLimitResult` is guaranteed to be populated.
- *
- * Responsibilities:
- *   1. Set standard rate-limit headers on **every** response:
- *        X-RateLimit-Limit     — maximum requests allowed in the window
- *        X-RateLimit-Remaining — requests left in the current window
- *        X-RateLimit-Reset     — UTC epoch seconds at which the window resets
- *   2. When the request is **blocked** (`allowed === false`):
- *        - Add `Retry-After` header (seconds until the client may retry)
- *        - Send HTTP 429 with a structured `ApiResponse` body
- *        - Do NOT call `next()` — the pipeline ends here
- *   3. When the request is **allowed**, call `next()` unchanged.
- *
- * Header specification references:
- *  - X-RateLimit-*  : de-facto standard (nginx, GitHub, Stripe pattern)
- *  - Retry-After    : RFC 7231 §7.1.3 (integer seconds)
- *  - X-RateLimit-Reset follows the GitHub convention of UTC epoch *seconds*
- *    (not milliseconds) so that standard HTTP clients can parse it directly.
+ * Run after applyRateLimit. Set finite quota headers only, and express reset
+ * time in epoch seconds. A blacklist match returns 403. A quota denial returns
+ * 429 with Retry-After in seconds. Allowed requests continue. If the decision
+ * is missing, warn and continue without policy headers.
  */
 export function sendRateLimitResponse(req: Request, res: Response, next: NextFunction): void {
   const result = req.rateLimitResult;
@@ -44,7 +27,7 @@ export function sendRateLimitResponse(req: Request, res: Response, next: NextFun
     return;
   }
 
-  // Infinity arises when no rule matched or when the service failed open.
+  // Unmatched rules, whitelist exemptions and fail-open decisions use Infinity.
   // We omit those headers to avoid sending "Infinity" as a header value,
   // which would confuse HTTP clients.
   if (Number.isFinite(result.limit)) {
@@ -80,7 +63,6 @@ export function sendRateLimitResponse(req: Request, res: Response, next: NextFun
     return;
   }
 
-  //
   // RFC 7231 §7.1.3: Retry-After value is a delay in seconds (integer).
   const retryAfterSeconds =
     result.retryAfterMs !== undefined

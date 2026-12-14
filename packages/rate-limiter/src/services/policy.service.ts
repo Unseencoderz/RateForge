@@ -17,6 +17,10 @@ async function isMember(key: string, ip: string): Promise<boolean> {
   }
 }
 
+/**
+ * Check both lists concurrently. Blacklist wins, then whitelist bypasses
+ * quota. Return undefined if the connection is gone before quota evaluation.
+ */
 export async function checkPolicy(
   request: RateLimitRequest,
   disconnected: () => boolean,

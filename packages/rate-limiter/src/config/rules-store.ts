@@ -92,6 +92,10 @@ export interface RulesSubscriberHandle {
   stop: () => Promise<void>;
 }
 
+/**
+ * Reload the validated snapshot after subscription, on Redis readiness and
+ * on update messages. Reconcile every five seconds to recover missed events.
+ */
 export function startRulesSubscriber(): RulesSubscriberHandle {
   const subscriber = new IORedis(REDIS_URL, {
     maxRetriesPerRequest: null,

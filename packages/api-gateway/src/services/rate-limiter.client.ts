@@ -92,6 +92,11 @@ export async function checkLimit(req: RateLimitRequest, signal?: AbortSignal): P
   return decodeRateLimitResult(result);
 }
 
+/**
+ * Sign one policy POST. The three-second timeout covers the combined call.
+ * Caller cancellation and service errors propagate to the gateway middleware,
+ * which stops on disconnect and fails open on service failure.
+ */
 export async function checkPolicy(req: RateLimitRequest, signal: AbortSignal): Promise<RateLimitResult> {
   const result = await requestJson<RateLimitWireResult>('/api/v1/policy/check', {
     method: 'POST',

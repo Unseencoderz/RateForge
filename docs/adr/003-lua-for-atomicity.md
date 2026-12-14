@@ -21,3 +21,11 @@ We will implement core rate limit operations as **Redis Lua scripts**, executed 
   - Debugging script errors can be harder than debugging plain TypeScript logic.
   - Some managed Redis services may impose limits on script size or execution time.
 
+
+## Amendment — 2026-12-14
+
+### Script execution and atomicity boundaries
+
+The [token-bucket loader](../../packages/rate-limiter/src/redis/scripts.ts) caches a script SHA per Redis client and uses `EVALSHA`. A caught load or execution error falls back to `EVAL`. The `NOSCRIPT` case also evicts the cached SHA. The loader reads the [standalone Lua](../../packages/rate-limiter/src/algorithms/token-bucket.lua) when available and otherwise uses its embedded copy. Keep the two copies synchronized so packaged and source runs agree.
+
+The [fixed window](../../packages/rate-limiter/src/algorithms/fixed-window-redis.ts) and [sliding window](../../packages/rate-limiter/src/algorithms/sliding-window-redis.ts) invoke `EVAL` directly. Each script invocation is atomic. This does not make the separate IP lookups, counter step and HTTP response a transaction or guarantee exactly-once execution after an ambiguous network error. Cancelling a request cannot reverse a script Redis has executed.

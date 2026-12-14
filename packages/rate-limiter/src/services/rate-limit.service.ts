@@ -28,29 +28,18 @@ export function setRules(rules: RuleConfig[], nextGenerations = new Map<string, 
 }
 
 /**
- * Return a shallow copy of the active rule set.
- *
- * Returns a copy (not a reference) so callers cannot mutate the live rule
- * store by accident — all mutations must go through `setRules()`.
+ * Return a new array. Its rule objects are shared and must be treated as read-only.
  */
 export function getRules(): RuleConfig[] {
   return [...activeRules];
 }
 
 /**
- * Deletes all Redis rate-limit keys associated with the given `clientId` and
- * evicts the corresponding in-memory algorithm-cache entries.
- *
- * Key pattern scanned: `{REDIS_KEY_PREFIX}:*:{clientId}:*`
- *
- * Both the `userId` dimension (authenticated clients) and the `ip` dimension
- * (anonymous clients) are stored in the same key pattern at different
- * positions, so any key containing `clientId` as a segment is included.
- *
- * Uses SCAN + DEL (not KEYS) to avoid blocking the Redis event loop on large
- * keyspaces. DEL is batched (up to 100 keys per call) to limit round-trips.
- *
- * @returns The total number of Redis keys deleted.
+ * Scan for the client ID as a key segment across rules and generations.
+ * Use user ID for account budgets and IP for anonymous budgets. Other segments
+ * can also match. SCAN COUNT is a hint. DEL receives each returned batch.
+ * Clear this process’s entire rule-keyed algorithm cache after the scan.
+ * @returns The number of Redis keys actually deleted.
  */
 export async function resetLimit(clientId: string): Promise<number> {
   const redis = createRedisClient();
@@ -79,10 +68,7 @@ export async function resetLimit(clientId: string): Promise<number> {
     }
   } while (cursor !== '0');
 
-  // Evict the in-memory algorithm-cache entries for this client.
-  // The cache is keyed by ruleId only, so we cannot target per-client entries
-  // precisely — instead evict all rules and let them be lazily re-created.
-  // This is safe because the cache contains stateless TokenBucket instances.
+  // Instances are keyed by rule, so there is no client-specific cache entry.
   algorithmCache.clear();
 
   console.info(
@@ -93,8 +79,8 @@ export async function resetLimit(clientId: string): Promise<number> {
 }
 
 /**
- * Find the most specific matching rule for a given request.
- * Specificity is determined by: endpoint pattern match → tier match → first.
+ * Filter enabled rules by method. Look for the longest matching prefix for
+ * the requested tier before trying a tierless rule. A wildcard matches any path.
  */
 function matchRule(req: RateLimitRequest): RuleConfig | undefined {
   const method = req.method.toUpperCase();
@@ -125,12 +111,9 @@ function matchRule(req: RateLimitRequest): RuleConfig | undefined {
 }
 
 /**
- * Build the composite Redis key for multi-dimensional rate limiting.
- *
- * Key pattern: `{REDIS_KEY_PREFIX}:{ruleId}:{userId}:{ip or @account}:{endpoint}`
- *
- * ⚠️  Changing this pattern invalidates all existing Redis counters.
- *     Document any change in an ADR before modifying.
+ * Keys start with rateforge:rl and optionally generation:<uuid>. The remaining
+ * segments are rule ID, user ID, IP or @account, then the colon-normalized path.
+ * Changing these segments forks existing budgets. See ADR 001 before migration.
  */
 function buildKey(req: RateLimitRequest, ruleId: string): string {
   const sanitised = req.endpoint.replace(/\//g, ':').replace(/^:/, '');
@@ -156,15 +139,9 @@ function getOrCreateAlgorithm(rule: RuleConfig): RateLimiterAlgorithm {
 }
 
 /**
- * `checkLimit(req)` is the single entry point used by downstream middleware.
- * It:
- *   1. Selects the best matching rule for the request.
- *   2. Derives the composite Redis key (userId + ip + route).
- *   3. Delegates to the appropriate algorithm.
- *   4. Returns a `RateLimitResult` — callers must not throw on this result.
- *
- * If no rule matches, the request is allowed (fail-open by design) and
- * `ruleId` is omitted from the result.
+ * Evaluate the rule selected from the active snapshot. The matched rule
+ * chooses the algorithm. An unmatched request is allowed with unlimited
+ * quota and no rule ID. Redis failures propagate to the HTTP handler.
  */
 export async function checkLimit(
   req: RateLimitRequest

@@ -21,9 +21,9 @@ const shaCache = new WeakMap<Redis, string>();
 const EMBEDDED_TOKEN_BUCKET_LUA = `--[[
   Token Bucket — atomic check-and-decrement via Redis EVAL.
 
-  KEYS[1]  = bucket key  (e.g. rateforge:rl:rule-id:user:ip:endpoint)
-  ARGV[1]  = capacity       (integer, max tokens)
-  ARGV[2]  = refill_rate    (tokens per second, float string)
+  KEYS[1]  = bucket key  (e.g. rateforge:rl:rule-id:user:@account:endpoint)
+  ARGV[1]  = capacity       (integer, tokens refilled per window)
+  ARGV[2]  = refill_rate    (tokens per millisecond, float string)
   ARGV[3]  = cost           (integer, tokens to consume, usually 1)
   ARGV[4]  = now_ms         (current Unix time in milliseconds)
   ARGV[5]  = window_ms      (window size in ms — used to set TTL)
@@ -32,7 +32,7 @@ const EMBEDDED_TOKEN_BUCKET_LUA = `--[[
   Returns a three-element array: { allowed, remaining, reset_at_ms }
     allowed    = 1 if request is permitted, 0 if rejected
     remaining  = integer tokens left after this call
-    reset_at_ms = epoch ms at which the bucket next resets (approx)
+    reset_at_ms = last refill time plus window_ms, in epoch milliseconds
 --]]
 
 local key          = KEYS[1]
@@ -50,7 +50,7 @@ local tokens      = tonumber(data[1])
 local last_refill = tonumber(data[2])
 
 if tokens == nil then
-  -- First request: initialise full bucket
+  -- First request starts at the smaller of capacity and refill ceiling
   tokens      = math.min(capacity, refill_ceiling)
   last_refill = now_ms
 else
@@ -114,10 +114,9 @@ export interface TokenBucketRedisResult {
 }
 
 /**
- * Execute the token-bucket Lua script atomically against Redis.
- *
- * Falls back from EVALSHA to EVAL automatically if the script was flushed
- * (e.g. after a Redis restart).
+ * Execute one atomic token-bucket step. If loading or EVALSHA throws,
+ * retry via EVAL. NOSCRIPT also invalidates the cached SHA. Keep the
+ * embedded and standalone Lua sources synchronized.
  */
 export async function executeTokenBucket(
   redis: Redis,

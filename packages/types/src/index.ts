@@ -43,7 +43,11 @@ export interface RateLimitResult {
   reason?: string;
 }
 
-/** JSON uses null for the two unlimited quotas on an unmatched request. */
+/**
+ * Unlimited decisions encode both quota fields as null. The SDK decoder
+ * recognizes NO_RULE_MATCHED. The gateway policy client additionally
+ * handles WHITELISTED without widening the public quota-only contract.
+ */
 export type RateLimitWireResult = Omit<RateLimitResult, 'limit' | 'remaining'> & {
   limit: number | null;
   remaining: number | null;

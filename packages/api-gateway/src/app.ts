@@ -98,6 +98,7 @@ app.get('/ready', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
+// Exchange the passphrase for a seven-day admin JWT before admin policy runs.
 app.post('/api/v1/admin/login', (req: Request, res: Response) => {
   const { passphrase } = req.body as AdminLoginRequestBody;
 
@@ -132,6 +133,7 @@ app.post('/api/v1/admin/login', (req: Request, res: Response) => {
   res.status(HTTP_STATUS_OK).json(body);
 });
 
+// The SDK submits its own quota identity. A denial is a decision in a 200 envelope.
 app.post('/api/v1/check', verifyToken, (req: Request, res: Response, next: NextFunction): void => {
   void (async () => {
     const result = await checkLimitWithLimiter(req.body as RateLimitRequest);
@@ -147,7 +149,7 @@ app.post('/api/v1/check', verifyToken, (req: Request, res: Response, next: NextF
 
 app.use('/api/v1/admin', adminPlaneRouter);
 
-// Generic data-plane: rate-limit first, then forward to the configured target.
+// Generic routes have no JWT middleware here. Policy uses the anonymous IP.
 app.use(applyRateLimit);
 app.use(sendRateLimitResponse);
 app.use(dataPlaneProxy);

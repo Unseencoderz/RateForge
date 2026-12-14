@@ -77,6 +77,11 @@ app.get('/ready', async (_req: Request, res: Response): Promise<void> => {
 
 app.use('/api/v1', requireInternalService);
 
+/**
+ * Both signed routes validate the submitted identity and return a bare wire
+ * decision. Only the policy route checks IP lists before quota. A denial is
+ * returned with HTTP 200 for the gateway to interpret.
+ */
 async function handleCheck(req: Request, res: Response, policy: boolean): Promise<void> {
   const parsed = RateLimitRequestSchema.safeParse(req.body);
   if (!parsed.success) {
