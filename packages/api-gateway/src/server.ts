@@ -11,7 +11,6 @@ app.listen(port, () => {
     event: 'server.started',
     port,
   });
-  // Initialise rules and start hot-reload watcher after server is up
   initApp().catch((err: unknown) => {
     logger.error({
       message: 'API gateway initialisation failed',

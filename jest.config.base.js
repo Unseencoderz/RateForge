@@ -12,15 +12,12 @@ const config = {
   setupFiles: [path.resolve(__dirname, 'jest.setup.env.js')],
   setupFilesAfterEnv: [path.resolve(__dirname, 'jest.setup.redis-mock.js')],
   moduleNameMapper: {
-    // Map exact package imports directly to their entry points
     '^@rateforge/types$': path.resolve(__dirname, 'packages/types/src/index.ts'),
     '^@rateforge/config$': path.resolve(__dirname, 'packages/config/src/index.ts'),
 
-    // Map deep imports
     '^@rateforge/types/(.*)$': path.resolve(__dirname, 'packages/types/src/$1'),
     '^@rateforge/config/(.*)$': path.resolve(__dirname, 'packages/config/src/$1'),
     
-    // Map cross dependencies explicitly for jest resolution
     '^@rateforge/rate-limiter/(.*)$': path.resolve(__dirname, 'packages/rate-limiter/src/$1'),
   },
   passWithNoTests: true,

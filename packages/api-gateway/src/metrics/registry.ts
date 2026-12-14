@@ -90,7 +90,3 @@ export function recordBlockedRequest(
     client_ip: req.clientIdentity?.ip ?? req.ip ?? req.socket?.remoteAddress ?? 'unknown',
   });
 }
-
-export function resetMetrics(): void {
-  metricsRegistry.resetMetrics();
-}

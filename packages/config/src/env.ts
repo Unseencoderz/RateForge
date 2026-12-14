@@ -3,7 +3,6 @@ import { resolve } from 'path';
 import { config } from 'dotenv';
 import { z } from 'zod';
 
-// This tells it to look 3 folders up to find the root .env file!
 config({ path: resolve(__dirname, '../../../.env') });
 
 const envSchema = z.object({
@@ -31,7 +30,6 @@ const envSchema = z.object({
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  // Fail fast on invalid configuration
   console.error('Invalid environment configuration', parsed.error.flatten());
   process.exit(1);
 }

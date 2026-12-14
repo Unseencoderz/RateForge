@@ -57,8 +57,6 @@ const RulesFileSchema = z
   .array(RuleConfigSchema)
   .min(1, 'rules.json must contain at least one rule');
 
-// ── Path resolution ───────────────────────────────────────────────────────────
-
 /**
  * Returns the absolute path to `rules.json`.
  *
@@ -80,8 +78,6 @@ export function getRulesPath(): string {
   // Walk up from src/config/ to the package root (api-gateway/)
   return path.resolve(__dirname, '..', '..', 'rules.json');
 }
-
-// ── Loader ────────────────────────────────────────────────────────────────────
 
 /**
  * `loadRules()`

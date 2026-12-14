@@ -3,7 +3,6 @@ import { DEFAULT_WINDOW_MS } from '@rateforge/types';
 import type { RateLimiterAlgorithm } from './interface';
 import type { RateLimitResult } from '@rateforge/types';
 
-
 interface WindowState {
   count:       number;
   windowStart: number;
@@ -31,7 +30,6 @@ export class FixedWindowCounter implements RateLimiterAlgorithm {
     const now    = this.now();
     let   window = this.windows.get(key);
 
-    // Start a new window if none exists or current window has expired
     if (!window || now >= window.windowStart + this.windowMs) {
       window = { count: 0, windowStart: now };
       this.windows.set(key, window);

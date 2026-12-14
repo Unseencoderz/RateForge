@@ -9,8 +9,6 @@ describe('SlidingWindowLog', () => {
     };
   };
 
-  // ── basic operation ───────────────────────────────────────────────────────
-
   describe('basic operation', () => {
     it('first request is allowed', () => {
       const clock = makeNow();
@@ -40,8 +38,6 @@ describe('SlidingWindowLog', () => {
       expect(sw.check('k').reason).toBe('SLIDING_WINDOW_EXCEEDED');
     });
   });
-
-  // ── sliding precision ─────────────────────────────────────────────────────
 
   describe('sliding precision', () => {
     it('a request that falls just outside the window boundary is pruned, freeing capacity', () => {
@@ -77,8 +73,6 @@ describe('SlidingWindowLog', () => {
     });
   });
 
-  // ── memory cleanup ────────────────────────────────────────────────────────
-
   describe('memory cleanup', () => {
     it('old timestamps are pruned on every check (log never grows beyond limit entries)', () => {
       const clock = makeNow(0);
@@ -93,8 +87,6 @@ describe('SlidingWindowLog', () => {
       expect(result.remaining).toBe(2);
     });
   });
-
-  // ── multi-key isolation ───────────────────────────────────────────────────
 
   describe('multi-key isolation', () => {
     it('exhausting key A does not affect key B', () => {

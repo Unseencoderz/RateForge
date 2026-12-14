@@ -9,8 +9,6 @@ describe('FixedWindowCounter', () => {
     };
   };
 
-  // ── within a window ───────────────────────────────────────────────────────
-
   describe('within a window', () => {
     it('first request is allowed', () => {
       const clock = makeNow();
@@ -57,8 +55,6 @@ describe('FixedWindowCounter', () => {
     });
   });
 
-  // ── window boundary ───────────────────────────────────────────────────────
-
   describe('window boundary', () => {
     it('counter resets when window expires (now >= windowStart + windowMs)', () => {
       const clock = makeNow(0);
@@ -89,8 +85,6 @@ describe('FixedWindowCounter', () => {
     });
   });
 
-  // ── multi-key isolation ───────────────────────────────────────────────────
-
   describe('multi-key isolation', () => {
     it('exhausting key A does not affect key B', () => {
       const clock = makeNow();
@@ -99,8 +93,6 @@ describe('FixedWindowCounter', () => {
       expect(fw.check('B').allowed).toBe(true);
     });
   });
-
-  // ── edge cases ────────────────────────────────────────────────────────────
 
   describe('edge cases', () => {
     it('limit=1 blocks second request immediately', () => {

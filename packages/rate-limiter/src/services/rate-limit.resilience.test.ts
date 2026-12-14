@@ -13,8 +13,6 @@ import { checkLimit, setRules, resetLimit } from './rate-limit.service';
 
 import type { RateLimitRequest, RuleConfig } from '@rateforge/types';
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
 function makeReq(overrides: Partial<RateLimitRequest> = {}): RateLimitRequest {
   return {
     clientId: 'resilience-user',
@@ -42,8 +40,6 @@ function makeRule(overrides: Partial<RuleConfig> = {}): RuleConfig {
 beforeEach(() => {
   setRules([makeRule()]);
 });
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('RateLimitService resilience (P1-M6-T3)', () => {
   describe('fail-open: no rules active', () => {

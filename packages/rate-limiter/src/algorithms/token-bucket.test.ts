@@ -9,8 +9,6 @@ describe('TokenBucket', () => {
     };
   };
 
-  // ── initial state ─────────────────────────────────────────────────────────
-
   describe('initial state', () => {
     it('a brand-new key starts with exactly capacity tokens (NOT capacity + any burst)', () => {
       const clock = makeNow();
@@ -32,8 +30,6 @@ describe('TokenBucket', () => {
       expect(bucket.consume('k', 1).allowed).toBe(false);
     });
   });
-
-  // ── consume — allowed ─────────────────────────────────────────────────────
 
   describe('consume — allowed', () => {
     it('first consume on a new key with cost=1 succeeds and returns allowed: true', () => {
@@ -74,8 +70,6 @@ describe('TokenBucket', () => {
     });
   });
 
-  // ── consume — blocked ─────────────────────────────────────────────────────
-
   describe('consume — blocked', () => {
     it('consume fails when tokens < cost and returns allowed: false', () => {
       const clock = makeNow();
@@ -107,8 +101,6 @@ describe('TokenBucket', () => {
       expect(result.retryAfterMs).toBeGreaterThan(0);
     });
   });
-
-  // ── refill ────────────────────────────────────────────────────────────────
 
   describe('refill', () => {
     it('advancing time by windowMs refills capacity tokens exactly', () => {
@@ -157,8 +149,6 @@ describe('TokenBucket', () => {
     });
   });
 
-  // ── multi-key isolation ───────────────────────────────────────────────────
-
   describe('multi-key isolation', () => {
     it('consuming from key A does not affect key B', () => {
       const clock = makeNow();
@@ -176,8 +166,6 @@ describe('TokenBucket', () => {
       expect(bucket.consume('B', 1).allowed).toBe(false);
     });
   });
-
-  // ── burst capacity ────────────────────────────────────────────────────────
 
   describe('burst capacity', () => {
     it('constructing with burstCapacity: 0 blocks all requests immediately', () => {
@@ -203,8 +191,6 @@ describe('TokenBucket', () => {
       expect(result.remaining).toBe(9); // 10 - 1
     });
   });
-
-  // ── check() alias ─────────────────────────────────────────────────────────
 
   describe('check() interface', () => {
     it('check() delegates to consume() and returns same shape', () => {

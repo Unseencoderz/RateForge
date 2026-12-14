@@ -19,10 +19,8 @@ local now_ms     = tonumber(ARGV[2])
 local window_ms  = tonumber(ARGV[3])
 local threshold  = now_ms - window_ms
 
--- Remove timestamps outside the window
 redis.call('ZREMRANGEBYSCORE', key, '-inf', threshold)
 
--- Count remaining entries
 local count = redis.call('ZCARD', key)
 
 if count < limit then

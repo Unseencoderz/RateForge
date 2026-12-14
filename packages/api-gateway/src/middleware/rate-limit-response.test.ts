@@ -4,9 +4,6 @@ import { sendRateLimitResponse } from './rate-limit-response';
 
 import type { RateLimitResult } from '@rateforge/types';
 
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
 const NOW_MS = 1_700_000_000_000; // fixed epoch for predictable assertions
 
 function createMockRes() {
@@ -26,8 +23,6 @@ function createReqWithResult(result: RateLimitResult | undefined) {
 
 const createNext = () => jest.fn();
 
-// ── Tests ────────────────────────────────────────────────────────────────────
-
 describe('sendRateLimitResponse middleware (P2-M3-T2)', () => {
   beforeEach(() => {
     jest.spyOn(Date, 'now').mockReturnValue(NOW_MS);
@@ -36,8 +31,6 @@ describe('sendRateLimitResponse middleware (P2-M3-T2)', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
-
-  // ── Allowed requests ───────────────────────────────────────────────────────
 
   describe('when the request is allowed', () => {
     const allowedResult: RateLimitResult = {
@@ -102,8 +95,6 @@ describe('sendRateLimitResponse middleware (P2-M3-T2)', () => {
       expect(res.json).not.toHaveBeenCalled();
     });
   });
-
-  // ── Blocked requests ───────────────────────────────────────────────────────
 
   describe('when the request is blocked', () => {
     const blockedResult: RateLimitResult = {
@@ -187,8 +178,6 @@ describe('sendRateLimitResponse middleware (P2-M3-T2)', () => {
     });
   });
 
-  // ── Infinity / no-rule-matched edge case ──────────────────────────────────
-
   describe('when result has Infinity values (no rule matched / fail-open)', () => {
     const infiniteResult: RateLimitResult = {
       allowed: true,
@@ -225,8 +214,6 @@ describe('sendRateLimitResponse middleware (P2-M3-T2)', () => {
       expect(next).toHaveBeenCalledTimes(1);
     });
   });
-
-  // ── Missing result guard ───────────────────────────────────────────────────
 
   describe('when req.rateLimitResult is undefined (pipeline misconfiguration)', () => {
     it('calls next() and does not crash', () => {

@@ -48,7 +48,7 @@ export class TokenBucket {
 
     if (!existing) {
       const initial: BucketState = {
-        tokens:     this.capacity,   // FIX: start full at capacity, not capacity + MAX_BURST
+        tokens:     this.capacity,   // Refill can reach the burst ceiling, but a new bucket starts at capacity.
         lastRefill: now
       };
       this.buckets.set(key, initial);
@@ -62,7 +62,7 @@ export class TokenBucket {
 
     const refillRatePerMs  = this.capacity / this.windowMs;
     const refilled         = existing.tokens + elapsed * refillRatePerMs;
-    existing.tokens        = Math.min(refilled, this.burstCapacity); // FIX: ceiling is burstCapacity
+    existing.tokens        = Math.min(refilled, this.burstCapacity);
     existing.lastRefill    = now;
 
     return existing;

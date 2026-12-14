@@ -34,7 +34,6 @@ export class SlidingWindowLog implements RateLimiterAlgorithm {
     const now = this.now();
     const threshold = now - this.windowMs;
 
-    // Retrieve and prune timestamps older than the window
     let log = this.logs.get(key) ?? [];
     log = log.filter((ts) => ts > threshold);
 
