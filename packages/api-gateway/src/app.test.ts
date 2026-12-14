@@ -272,7 +272,7 @@ describe('gateway app routing', () => {
     expect(checkLimitMock).toHaveBeenCalledWith(expect.objectContaining({
       clientId: 'sdk-user',
       identity: expect.objectContaining({ userId: 'sdk-user', tier: 'pro' }),
-    }));
+    }), expect.any(AbortSignal));
   });
 
   it('keeps unknown admin routes local instead of proxying them downstream', async () => {

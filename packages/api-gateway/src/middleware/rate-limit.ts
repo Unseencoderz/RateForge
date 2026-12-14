@@ -24,15 +24,6 @@ declare global {
 }
 
 /**
- * Rate limit middleware.
- *
- * Responsibilities:
- *   1. Reads `req.clientIdentity` set by the JWT auth middleware.
- *   2. Builds a `RateLimitRequest` from the incoming Express request.
- *   3. Calls `RateLimitService.checkLimit()`.
- *   4. Attaches the returned `RateLimitResult` to `req.rateLimitResult`.
- *   5. Always calls `next()` — it does NOT send an HTTP response.
- *
  * ⚠️  Response handling (setting headers, sending 429) is implemented in the
  *     separate `rate-limit-response` middleware. Keeping the check
  *     and response separate makes each piece independently testable.
@@ -43,7 +34,7 @@ declare global {
  */
 export async function applyRateLimit(
   req: Request,
-  _res: Response,
+  res: Response,
   next: NextFunction,
 ): Promise<void> {
   const endpoint = `${req.baseUrl}${req.path}` || req.originalUrl;
@@ -69,14 +60,22 @@ export async function applyRateLimit(
     algorithm: AlgorithmType.TOKEN_BUCKET,
   };
 
+  if (res.destroyed || req.aborted) return;
+
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableFinished) controller.abort();
+  };
+  res.once('close', onClose);
+
   try {
-    // Blacklist check — immediate 403, before rate-limit algorithm
     const clientIp = identity.ip;
     const [blacklisted, whitelisted] = await Promise.all([
-      isBlacklisted(clientIp),
-      isWhitelisted(clientIp),
+      isBlacklisted(clientIp, controller.signal),
+      isWhitelisted(clientIp, controller.signal),
     ]);
 
+    if (controller.signal.aborted || res.destroyed) return;
     if (blacklisted) {
       req.rateLimitResult = {
         allowed: false,
@@ -101,12 +100,14 @@ export async function applyRateLimit(
       return;
     }
 
-    const result = await checkLimit(rlRequest);
+    const result = await checkLimit(rlRequest, controller.signal);
+    if (controller.signal.aborted || res.destroyed) return;
     req.rateLimitResult = result;
   } catch (err) {
+    if (controller.signal.aborted || res.destroyed) return;
+
     // Fail-open: if RateLimitService throws (e.g. Redis unreachable), allow
     // the request rather than blocking all traffic.
-    // The error is forwarded to the error-handler middleware for logging.
     req.rateLimitResult = {
       allowed: true,
       limit: Infinity,
@@ -115,8 +116,6 @@ export async function applyRateLimit(
       reason: 'RATE_LIMIT_SERVICE_ERROR',
     };
 
-    // Surface the error so the error-handler middleware can log / emit metrics.
-    // We do NOT call next(err) because we still want the request to proceed.
     getRequestLogger(req).error({
       message: 'Rate limiter request failed and gateway failed open',
       event: 'rate_limit.fail_open',
@@ -125,6 +124,8 @@ export async function applyRateLimit(
       clientId: rlRequest.clientId,
       ...getErrorMeta(err),
     });
+  } finally {
+    res.off('close', onClose);
   }
 
   next();

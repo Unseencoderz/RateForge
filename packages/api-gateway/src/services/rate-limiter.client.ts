@@ -15,6 +15,7 @@ interface JsonRequestOptions<T> {
   headers?: Record<string, string>;
   method?: 'GET' | 'POST' | 'PUT';
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 function buildInternalHeaders(
@@ -52,7 +53,9 @@ async function requestJson<T>(path: string, options: JsonRequestOptions<T> = {})
         'Content-Type': 'application/json',
         ...(options.headers ?? {}),
       }),
-      signal: controller.signal,
+      signal: options.signal
+        ? AbortSignal.any([controller.signal, options.signal])
+        : controller.signal,
     });
 
     if (!response.ok && response.status !== 429) {
@@ -68,6 +71,8 @@ async function requestJson<T>(path: string, options: JsonRequestOptions<T> = {})
 
     return (await response.json()) as T;
   } catch (err) {
+    if (options.signal?.aborted) throw err;
+
     if (options.fallback !== undefined) {
       return options.fallback;
     }
@@ -78,8 +83,9 @@ async function requestJson<T>(path: string, options: JsonRequestOptions<T> = {})
   }
 }
 
-export async function checkLimit(req: RateLimitRequest): Promise<RateLimitResult> {
+export async function checkLimit(req: RateLimitRequest, signal?: AbortSignal): Promise<RateLimitResult> {
   const result = await requestJson<RateLimitWireResult>('/api/v1/check', {
+    signal,
     method: 'POST',
     body: JSON.stringify(req),
   });
@@ -113,22 +119,24 @@ export async function addToWhitelist(ip: string): Promise<void> {
   });
 }
 
-export async function isBlacklisted(ip: string): Promise<boolean> {
+export async function isBlacklisted(ip: string, signal?: AbortSignal): Promise<boolean> {
   const data = await requestJson<{ blacklisted?: boolean }>(
     `/api/v1/blacklist/check?ip=${encodeURIComponent(ip)}`,
     {
       fallback: { blacklisted: false },
+      signal,
     },
   );
 
   return data.blacklisted === true;
 }
 
-export async function isWhitelisted(ip: string): Promise<boolean> {
+export async function isWhitelisted(ip: string, signal?: AbortSignal): Promise<boolean> {
   const data = await requestJson<{ whitelisted?: boolean }>(
     `/api/v1/whitelist/check?ip=${encodeURIComponent(ip)}`,
     {
       fallback: { whitelisted: false },
+      signal,
     },
   );
 

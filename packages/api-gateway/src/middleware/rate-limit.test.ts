@@ -1,21 +1,17 @@
+import { EventEmitter } from 'node:events';
 import { jest } from '@jest/globals';
 
 import { applyRateLimit } from './rate-limit';
 
 import type { RateLimitResult } from '@rateforge/types';
 
-// ── Middleware under test ────────────────────────────────────────────────────
-
-// ── Mock RateLimitService ────────────────────────────────────────────────────
-const checkLimitMock = jest.fn<() => Promise<RateLimitResult>>();
+const checkLimitMock = jest.fn<(req: unknown, signal: AbortSignal) => Promise<RateLimitResult>>();
 
 jest.mock('../services/rate-limiter.client', () => ({
+  isBlacklisted: async () => false,
+  isWhitelisted: async () => false,
   checkLimit:    (...args: any[]) => (checkLimitMock as any)(...args),
-  isBlacklisted: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
-  isWhitelisted: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
 }));
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
 
 function createMockReq(overrides: Record<string, unknown> = {}) {
   return {
@@ -32,14 +28,76 @@ function createMockReq(overrides: Record<string, unknown> = {}) {
   } as any;
 }
 
-const createMockRes = () => ({}) as any;
+const createMockRes = () => new EventEmitter() as any;
 const createNext = () => jest.fn();
-
-// ── Tests ────────────────────────────────────────────────────────────────────
 
 describe('applyRateLimit middleware (P2-M3-T1)', () => {
   beforeEach(() => {
     checkLimitMock.mockReset();
+    jest.clearAllMocks();
+  });
+
+  it('skips policy work on an already closed connection', async () => {
+    const next = createNext();
+    await applyRateLimit(createMockReq({ aborted: true }), createMockRes(), next);
+    expect(checkLimitMock).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('cancels pending policy requests without accumulating listeners or failing open', async () => {
+    const res = createMockRes();
+    const next = createNext();
+    const cancelled = jest.fn();
+    const pending = (_request: unknown, signal: AbortSignal) =>
+      new Promise<RateLimitResult>((_, reject) => {
+        signal.addEventListener('abort', () => {
+          cancelled();
+          reject(signal.reason);
+        }, { once: true });
+      });
+
+    for (let i = 0; i < 25; i++) {
+      checkLimitMock.mockImplementationOnce(pending);
+      const req = createMockReq();
+      const work = applyRateLimit(req, res, next);
+      await Promise.resolve();
+      await Promise.resolve();
+      res.emit('close');
+      await work;
+      expect(req.rateLimitResult).toBeUndefined();
+      expect(res.listenerCount('close')).toBe(0);
+    }
+    expect(cancelled).toHaveBeenCalledTimes(25);
+    expect(checkLimitMock).toHaveBeenCalledTimes(25);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('cancels an in-flight policy check without passing control downstream', async () => {
+    const req = createMockReq();
+    const res = createMockRes();
+    const next = createNext();
+    checkLimitMock.mockImplementationOnce((_request, signal) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        res.emit('close');
+      }));
+    await applyRateLimit(req, res, next);
+    expect(checkLimitMock).toHaveBeenCalledTimes(1);
+    expect(req.rateLimitResult).toBeUndefined();
+    expect(next).not.toHaveBeenCalled();
+    expect(res.listenerCount('close')).toBe(0);
+  });
+
+  it('ignores a policy decision that resolves after disconnect', async () => {
+    const res = createMockRes();
+    const req = createMockReq();
+    const next = createNext();
+    checkLimitMock.mockResolvedValueOnce({ allowed: true, limit: 1, remaining: 0, resetAt: 1 });
+    const work = applyRateLimit(req, res, next);
+    res.emit('close');
+    await work;
+    expect(req.rateLimitResult).toBeUndefined();
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('attaches the RateLimitResult to req and calls next() when allowed', async () => {
@@ -59,6 +117,7 @@ describe('applyRateLimit middleware (P2-M3-T1)', () => {
     await applyRateLimit(req, res, next);
 
     expect(req.rateLimitResult).toEqual(allowed);
+    expect(res.listenerCount('close')).toBe(0);
     expect(next).toHaveBeenCalledTimes(1);
     // next() must be called with NO argument (not an error)
     expect(next).toHaveBeenCalledWith();
