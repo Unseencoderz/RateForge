@@ -19,9 +19,12 @@ let activeRules: RuleConfig[] = [
   }
 ];
 
-export function setRules(rules: RuleConfig[]): void {
-  activeRules = rules;
+let generations = new Map<string, string>();
+
+export function setRules(rules: RuleConfig[], nextGenerations = new Map<string, string>()): void {
+  generations = nextGenerations;
   algorithmCache.clear();
+  activeRules = rules;
 }
 
 /**
@@ -133,7 +136,9 @@ function buildKey(req: RateLimitRequest, ruleId: string): string {
   const sanitised = req.endpoint.replace(/\//g, ':').replace(/^:/, '');
   const { userId, ip } = req.identity;
   const scope = userId === 'anonymous' ? ip : '@account';
-  return `${REDIS_KEY_PREFIX}:${ruleId}:${userId}:${scope}:${sanitised}`;
+  const generation = generations.get(ruleId);
+  const prefix = generation ? `${REDIS_KEY_PREFIX}:generation:${generation}` : REDIS_KEY_PREFIX;
+  return `${prefix}:${ruleId}:${userId}:${scope}:${sanitised}`;
 }
 
 /**

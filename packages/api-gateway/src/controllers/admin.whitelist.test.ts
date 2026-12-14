@@ -9,22 +9,11 @@ jest.mock('../services/rate-limiter.client', () => ({
   isBlacklisted: async () => false,
   isWhitelisted: async () => false,
   checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
-  getRules:         jest.fn().mockReturnValue([]),
-  resetLimit: jest.fn<() => Promise<number>>().mockResolvedValue(0),
   addToBlacklist:   (...args: any[]) => (addToBlacklistMock as any)(...args),
   addToWhitelist:   (...args: any[]) => (addToWhitelistMock as any)(...args),
 }));
 
-jest.mock('ioredis', () => {
-  const M = jest.fn().mockImplementation(() => ({ publish: jest.fn<any>().mockResolvedValue(1) })) as any;
-  (M as any).default = M;
-  return { __esModule: true, default: M };
-});
-
 jest.mock('@rateforge/config', () => ({ REDIS_URL: 'redis://localhost:6379' }));
-jest.mock('../config/rules-loader', () => ({ getRulesPath: () => '/fake/rules.json' }));
-jest.mock('../config/rules-watcher', () => ({ RULES_UPDATE_CHANNEL: 'rateforge:rules:update' }));
-jest.mock('fs', () => ({ writeFileSync: jest.fn(), renameSync: jest.fn() }));
 
 jest.mock('../middleware/auth', () => ({
   verifyToken: (_req: any, _res: any, next: any) => next(),

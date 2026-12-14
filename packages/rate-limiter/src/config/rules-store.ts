@@ -12,6 +12,7 @@ import type { RuleConfig } from '@rateforge/types';
 
 const RuleConfigSchema = z
   .object({
+    counterGeneration: z.string().uuid().optional(),
     id: z.string().min(1),
     description: z.string().optional(),
     clientTier: z.string().optional(),
@@ -27,12 +28,12 @@ const RuleConfigSchema = z
 
 const RulesStoreSchema = z.array(RuleConfigSchema);
 
-function parseStoredRules(raw: string): RuleConfig[] {
+function parseStoredRules(raw: string) {
   const parsed = JSON.parse(raw) as unknown;
   return RulesStoreSchema.parse(parsed);
 }
 
-export async function loadRulesFromStore(): Promise<RuleConfig[] | null> {
+async function loadSnapshot() {
   try {
     const raw = await createRedisClient().get(RULES_STORE_KEY);
     markRedisHealthy('rules_store_load');
@@ -48,9 +49,18 @@ export async function loadRulesFromStore(): Promise<RuleConfig[] | null> {
   }
 }
 
+function publicRules(stored: z.infer<typeof RulesStoreSchema>): RuleConfig[] {
+  return stored.map(({ counterGeneration: _counterGeneration, ...rule }) => rule);
+}
+
+export async function loadRulesFromStore(): Promise<RuleConfig[] | null> {
+  const stored = await loadSnapshot();
+  return stored && publicRules(stored);
+}
+
 export async function initialiseRulesFromStore(): Promise<void> {
   try {
-    const rules = await loadRulesFromStore();
+    const rules = await loadSnapshot();
     if (!rules) {
       logger.warn({
         message: 'No shared rules found in Redis; using in-process defaults',
@@ -59,7 +69,11 @@ export async function initialiseRulesFromStore(): Promise<void> {
       return;
     }
 
-    setRules(rules);
+    const generations = new Map<string, string>();
+    for (const rule of rules) {
+      if (rule.counterGeneration) generations.set(rule.id, rule.counterGeneration);
+    }
+    setRules(publicRules(rules), generations);
     logger.info({
       message: 'Shared rules loaded from Redis store',
       event: 'rules_store.loaded',
@@ -97,6 +111,7 @@ export function startRulesSubscriber(): RulesSubscriberHandle {
       return;
     }
 
+    void initialiseRulesFromStore();
     markRedisHealthy('rules_subscriber');
     logger.info({
       message: 'Subscribed to shared rules update channel',
@@ -105,39 +120,13 @@ export function startRulesSubscriber(): RulesSubscriberHandle {
     });
   });
 
-  subscriber.on('message', async (channel) => {
-    if (channel !== RULES_UPDATE_CHANNEL) {
-      return;
-    }
-
-    try {
-      const rules = await loadRulesFromStore();
-      if (!rules) {
-        logger.warn({
-          message: 'Rule update received but Redis store was empty',
-          event: 'rules_subscriber.empty_update',
-          channel,
-        });
-        return;
-      }
-
-      setRules(rules);
-      logger.info({
-        message: 'Applied rules from shared Redis store',
-        event: 'rules_subscriber.applied',
-        channel,
-        ruleCount: rules.length,
-      });
-    } catch (err) {
-      markRedisError('rules_subscriber');
-      logger.error({
-        message: 'Failed to apply shared rule update',
-        event: 'rules_subscriber.apply_failed',
-        channel,
-        ...getErrorMeta(err),
-      });
-    }
+  const reconcile = () => void initialiseRulesFromStore();
+  subscriber.on('ready', reconcile);
+  subscriber.on('message', channel => {
+    if (channel === RULES_UPDATE_CHANNEL) reconcile();
   });
+  const timer = setInterval(reconcile, 5000);
+  timer.unref();
 
   subscriber.on('error', (err: Error) => {
     markRedisError('rules_subscriber');
@@ -150,6 +139,7 @@ export function startRulesSubscriber(): RulesSubscriberHandle {
 
   return {
     stop: async () => {
+      clearInterval(timer);
       await subscriber.unsubscribe(RULES_UPDATE_CHANNEL);
       subscriber.disconnect();
     },

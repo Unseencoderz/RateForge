@@ -20,25 +20,10 @@ jest.mock('../services/rate-limiter.client', () => ({
   isBlacklisted: async () => false,
   isWhitelisted: async () => false,
   checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
-  getRules: jest.fn().mockReturnValue([]),
   resetLimit: (...args: any[]) => (resetLimitMock as any)(...args),
 }));
 
-jest.mock('ioredis', () => {
-  const M = jest
-    .fn()
-    .mockImplementation(() => ({ publish: jest.fn<any>().mockResolvedValue(1) })) as any;
-  (M as any).default = M;
-  return { __esModule: true, default: M };
-});
-
 jest.mock('@rateforge/config', () => ({ REDIS_URL: 'redis://localhost:6379' }));
-jest.mock('../config/rules-loader', () => ({ getRulesPath: () => '/fake/rules.json' }));
-jest.mock('../config/rules-watcher', () => ({ RULES_UPDATE_CHANNEL: 'rateforge:rules:update' }));
-jest.mock('fs', () => ({
-  writeFileSync: jest.fn(),
-  renameSync: jest.fn(),
-}));
 
 jest.mock('../middleware/auth', () => ({
   verifyToken: (_req: any, _res: any, next: any) => next(),
@@ -48,8 +33,6 @@ jest.mock('../middleware/auth', () => ({
 // ── Import AFTER mocks ────────────────────────────────────────────────────────
 
 import { postAdminResetClient, adminRouter } from './admin.controller';
-
-// ── App factories ─────────────────────────────────────────────────────────────
 
 function buildHandlerApp() {
   const app = express();
@@ -63,8 +46,6 @@ function buildRouterApp() {
   return app;
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 describe('POST /api/v1/admin/reset/:clientId (P2-M5-T3)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -75,8 +56,6 @@ describe('POST /api/v1/admin/reset/:clientId (P2-M5-T3)', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
-
-  // ── Happy path ─────────────────────────────────────────────────────────────
 
   describe('successful reset', () => {
     it('returns HTTP 200', async () => {
@@ -146,8 +125,6 @@ describe('POST /api/v1/admin/reset/:clientId (P2-M5-T3)', () => {
     });
   });
 
-  // ── Error: Redis failure (500) ────────────────────────────────────────────
-
   describe('Redis errors', () => {
     it('returns HTTP 500 when resetLimit() throws', async () => {
       resetLimitMock.mockRejectedValueOnce(new Error('SCAN failed'));
@@ -181,8 +158,6 @@ describe('POST /api/v1/admin/reset/:clientId (P2-M5-T3)', () => {
       expect(res.body.error.message).toMatch(/Redis connection refused/);
     });
   });
-
-  // ── Router wiring ─────────────────────────────────────────────────────────
 
   describe('adminRouter wiring', () => {
     it('responds to POST /api/v1/admin/reset/:clientId with HTTP 200', async () => {

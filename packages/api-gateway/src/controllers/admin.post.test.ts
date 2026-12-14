@@ -3,9 +3,7 @@
  *
  * Strategy
  * ─────────
- * • `fs.writeFileSync`, `fs.renameSync`, and rules-store persistence are mocked
- *   so tests are hermetic — no disk I/O, no Redis connection.
- * • `getRulesPath` is mocked to return a stable fake path.
+ * • The store is mocked and the write spy verifies that admin edits leave disk rules untouched.
  * • Each describe group is isolated with fresh mocks via beforeEach.
  */
 
@@ -18,43 +16,21 @@ import request from 'supertest';
 
 import type { RuleConfig } from '@rateforge/types';
 
-// ── Prevent process.exit killing Jest ────────────────────────────────────────
-
-jest.spyOn(process, 'exit').mockImplementation((code?: string | number | null | undefined) => {
-  throw new Error(`process.exit(${code})`);
-}) as unknown as jest.SpiedFunction<typeof process.exit>;
-
-// ── Mock fs ───────────────────────────────────────────────────────────────────
-
 jest.mock('fs');
 const writeFileSyncMock = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {});
-const renameSyncMock = jest.spyOn(fs, 'renameSync').mockImplementation(() => {});
 
-const persistRulesToStoreMock = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
-
-// ── Mock config ───────────────────────────────────────────────────────────────
+const persistRulesToStoreMock = jest.fn<(rules: RuleConfig[]) => Promise<void>>().mockResolvedValue(undefined);
 
 jest.mock('@rateforge/config', () => ({ REDIS_URL: 'redis://localhost:6379' }));
-
-// ── Mock rules-loader ─────────────────────────────────────────────────────────
-
-const FAKE_RULES_PATH = '/fake/rules.json';
-
-jest.mock('../config/rules-loader', () => ({
-  getRulesPath: () => FAKE_RULES_PATH,
-}));
 
 jest.mock('../config/rules-store', () => ({
   persistRulesToStore: (...args: any[]) => (persistRulesToStoreMock as any)(...args),
 }));
 
-// ── Mock getRules (not used by POST but imported in module) ───────────────────
-
 jest.mock('../services/rate-limiter.client', () => ({
   isBlacklisted: async () => false,
   isWhitelisted: async () => false,
   checkLimit: async () => ({ allowed: true, limit: 10, remaining: 9, resetAt: 60000 }),
-  getRules: jest.fn().mockReturnValue([]),
 }));
 
 jest.mock('../middleware/auth', () => ({
@@ -66,8 +42,6 @@ jest.mock('../middleware/auth', () => ({
 
 import { postAdminRules, adminRouter } from './admin.controller';
 
-// ── Fixtures ──────────────────────────────────────────────────────────────────
-
 const VALID_RULE: RuleConfig = {
   id: 'default',
   endpointPattern: '*',
@@ -78,8 +52,6 @@ const VALID_RULE: RuleConfig = {
 };
 
 const VALID_BODY = { rules: [VALID_RULE] };
-
-// ── Test app factories ────────────────────────────────────────────────────────
 
 function buildHandlerApp() {
   const app = express();
@@ -94,15 +66,12 @@ function buildRouterApp() {
   return app;
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(console, 'info').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
     writeFileSyncMock.mockImplementation(() => {});
-    renameSyncMock.mockImplementation(() => {});
     persistRulesToStoreMock.mockResolvedValue(undefined);
   });
 
@@ -110,9 +79,17 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
     jest.restoreAllMocks();
   });
 
-  // ── Happy path ─────────────────────────────────────────────────────────────
-
   describe('successful rule update', () => {
+    it('returns and persists the resolved default algorithm', async () => {
+      const res = await request(buildHandlerApp()).post('/rules').send({
+        rules: [{ ...VALID_RULE, algorithm: undefined }],
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.data).toEqual([VALID_RULE]);
+      expect(persistRulesToStoreMock).toHaveBeenCalledWith([VALID_RULE]);
+      expect(writeFileSyncMock).not.toHaveBeenCalled();
+    });
+
     it('returns HTTP 201', async () => {
       const res = await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
 
@@ -148,7 +125,7 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
         .post('/rules')
         .send({ rules: [VALID_RULE] });
 
-      const writtenSecond = JSON.parse(writeFileSyncMock.mock.calls[1]?.[1] as string);
+      const writtenSecond = persistRulesToStoreMock.mock.calls[1][0];
       expect(writtenSecond).toHaveLength(1);
       expect(writtenSecond[0].id).toBe('default');
     });
@@ -161,7 +138,7 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
         .post('/rules')
         .send({ rules: [updated] });
 
-      const writtenSecond = JSON.parse(writeFileSyncMock.mock.calls[1]?.[1] as string);
+      const writtenSecond = persistRulesToStoreMock.mock.calls[1][0];
       expect(writtenSecond[0].id).toBe('default');
       expect(writtenSecond[0].maxRequests).toBe(999);
     });
@@ -177,59 +154,8 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
     });
   });
 
-  // ── Disk write behaviour ───────────────────────────────────────────────────
-
-  describe('atomic disk write', () => {
-    it('writes to the .tmp file first', async () => {
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(writeFileSyncMock).toHaveBeenCalledWith(
-        `${FAKE_RULES_PATH}.tmp`,
-        expect.any(String),
-        'utf-8',
-      );
-    });
-
-    it('writes valid JSON to the tmp file', async () => {
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      const written = writeFileSyncMock.mock.calls[0]?.[1] as string;
-      expect(() => JSON.parse(written)).not.toThrow();
-    });
-
-    it('renames the .tmp file to the real rules path', async () => {
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(renameSyncMock).toHaveBeenCalledWith(`${FAKE_RULES_PATH}.tmp`, FAKE_RULES_PATH);
-    });
-
-    it('writes before renaming (correct atomic order)', async () => {
-      const callOrder: string[] = [];
-      writeFileSyncMock.mockImplementation(() => {
-        callOrder.push('write');
-      });
-      renameSyncMock.mockImplementation(() => {
-        callOrder.push('rename');
-      });
-
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(callOrder).toEqual(['write', 'rename']);
-    });
-
-    it('persists exactly the validated rules (no extra fields)', async () => {
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      const written = JSON.parse(writeFileSyncMock.mock.calls[0]?.[1] as string);
-      expect(Array.isArray(written)).toBe(true);
-      expect(written[0].id).toBe('default');
-    });
-  });
-
-  // ── Shared rules store persistence ─────────────────────────────────────────
-
   describe('rules store persistence', () => {
-    it('persists the validated rules after writing', async () => {
+    it('persists the validated rules in Redis', async () => {
       await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
 
       expect(persistRulesToStoreMock).toHaveBeenCalledWith([VALID_RULE]);
@@ -241,25 +167,7 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
       expect(persistRulesToStoreMock).toHaveBeenCalledTimes(1);
     });
 
-    it('persists after the file write (correct ordering)', async () => {
-      const callOrder: string[] = [];
-      writeFileSyncMock.mockImplementation(() => {
-        callOrder.push('write');
-      });
-      renameSyncMock.mockImplementation(() => {
-        callOrder.push('rename');
-      });
-      persistRulesToStoreMock.mockImplementation(async () => {
-        callOrder.push('persist');
-      });
-
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(callOrder).toEqual(['write', 'rename', 'persist']);
-    });
   });
-
-  // ── Validation errors (400) ────────────────────────────────────────────────
 
   describe('request body validation', () => {
     it('returns HTTP 400 when body is missing entirely', async () => {
@@ -337,8 +245,6 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
     });
   });
 
-  // ── Duplicate id guard (400) ───────────────────────────────────────────────
-
   describe('duplicate id validation', () => {
     it('returns HTTP 400 when two rules share the same id', async () => {
       const dupes = [VALID_RULE, { ...VALID_RULE, maxRequests: 30 }];
@@ -362,43 +268,6 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
     });
   });
 
-  // ── File system errors (500) ───────────────────────────────────────────────
-
-  describe('file I/O errors', () => {
-    it('returns HTTP 500 when writeFileSync throws', async () => {
-      writeFileSyncMock.mockImplementationOnce(() => {
-        throw new Error('ENOSPC: no space left on device');
-      });
-
-      const res = await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(res.status).toBe(500);
-      expect(res.body.error.code).toBe('INTERNAL_ERROR');
-    });
-
-    it('returns HTTP 500 when renameSync throws', async () => {
-      renameSyncMock.mockImplementationOnce(() => {
-        throw new Error('EACCES: permission denied');
-      });
-
-      const res = await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(res.status).toBe(500);
-    });
-
-    it('does NOT persist rules when disk write fails', async () => {
-      writeFileSyncMock.mockImplementationOnce(() => {
-        throw new Error('disk full');
-      });
-
-      await request(buildHandlerApp()).post('/rules').send(VALID_BODY);
-
-      expect(persistRulesToStoreMock).not.toHaveBeenCalled();
-    });
-  });
-
-  // ── Shared rules store errors (500) ───────────────────────────────────────
-
   describe('rules store persistence errors', () => {
     it('returns HTTP 500 when persistRulesToStore() rejects', async () => {
       persistRulesToStoreMock.mockRejectedValueOnce(new Error('Redis connection refused'));
@@ -417,8 +286,6 @@ describe('POST /api/v1/admin/rules (P2-M5-T2)', () => {
       expect(res.body.error.message).toMatch(/Redis connection refused/);
     });
   });
-
-  // ── Router wiring ─────────────────────────────────────────────────────────
 
   describe('adminRouter wiring', () => {
     it('responds to POST /api/v1/admin/rules with HTTP 201 when mounted via adminRouter', async () => {

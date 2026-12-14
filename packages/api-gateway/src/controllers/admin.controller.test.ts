@@ -18,8 +18,6 @@ import request from 'supertest';
 
 import type { RuleConfig } from '@rateforge/types';
 
-// ── Mock RateLimitService ─────────────────────────────────────────────────────
-
 const getRulesMock = jest.fn<() => RuleConfig[]>();
 
 jest.mock('../services/rate-limiter.client', () => ({
@@ -46,8 +44,6 @@ jest.mock('../middleware/auth', () => ({
 
 import { getAdminRules, adminRouter } from './admin.controller';
 
-// ── Fixtures ──────────────────────────────────────────────────────────────────
-
 const RULE_A: RuleConfig = {
   id: 'free-tier',
   description: 'Free tier global limit',
@@ -68,8 +64,6 @@ const RULE_B: RuleConfig = {
   enabled: true,
 };
 
-// ── Build minimal Express apps ────────────────────────────────────────────────
-
 function buildHandlerApp() {
   const app = express();
   app.get('/rules', getAdminRules);
@@ -82,14 +76,10 @@ function buildRouterApp() {
   return app;
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 describe('GET /api/v1/admin/rules — admin controller (P2-M5-T1)', () => {
   beforeEach(() => {
     getRulesMock.mockReset();
   });
-
-  // ── Response shape ─────────────────────────────────────────────────────────
 
   describe('successful response', () => {
     it('returns HTTP 200', async () => {
@@ -153,8 +143,6 @@ describe('GET /api/v1/admin/rules — admin controller (P2-M5-T1)', () => {
     });
   });
 
-  // ── Data integrity ─────────────────────────────────────────────────────────
-
   describe('data integrity', () => {
     it('reflects the rules currently held by RateLimitService (not stale disk state)', async () => {
       // Simulate a hot-reload that changed the rule set after startup
@@ -175,8 +163,6 @@ describe('GET /api/v1/admin/rules — admin controller (P2-M5-T1)', () => {
       expect(getRulesMock).toHaveBeenCalledTimes(1);
     });
   });
-
-  // ── Error handling ─────────────────────────────────────────────────────────
 
   describe('error handling', () => {
     it('returns HTTP 500 when getRules() throws', async () => {
@@ -219,8 +205,6 @@ describe('GET /api/v1/admin/rules — admin controller (P2-M5-T1)', () => {
       expect(res.body.error.message).toMatch(/Redis is down/);
     });
   });
-
-  // ── Router wiring ─────────────────────────────────────────────────────────
 
   describe('adminRouter wiring', () => {
     it('responds to GET /api/v1/admin/rules with HTTP 200 when mounted via adminRouter', async () => {

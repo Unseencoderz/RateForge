@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-
 import {
   HTTP_STATUS_OK,
   HTTP_STATUS_CREATED,
@@ -10,7 +7,6 @@ import {
 import express, { Router } from 'express';
 import { z } from 'zod';
 
-import { getRulesPath } from '../config/rules-loader';
 import { persistRulesToStore } from '../config/rules-store';
 import { requireAdmin, verifyToken } from '../middleware/auth';
 import { applyRateLimit } from '../middleware/rate-limit';
@@ -31,7 +27,6 @@ import type {
 } from '@rateforge/types';
 import type { Request, Response } from 'express';
 
-// ── Body validation schema ────────────────────────────────────────────────────
 //
 // Mirrors the Zod schema in rules-loader.ts so that the same constraints
 // that govern the file format also govern the HTTP request body.
@@ -64,8 +59,6 @@ const AdminRulePayloadSchema = z.object({
   rules: z.array(RuleConfigBodySchema).min(1, 'At least one rule is required'),
 });
 
-// ── Deduplication guard ───────────────────────────────────────────────────────
-
 function findDuplicateIds(rules: RuleConfig[]): string[] {
   const ids = rules.map((r) => r.id);
   return [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
@@ -73,21 +66,8 @@ function findDuplicateIds(rules: RuleConfig[]): string[] {
 
 /**
  * GET /api/v1/admin/rules
- *
- * Returns the current in-memory rule set as a typed `ApiResponse<RuleConfig[]>`.
- *
- * Design notes:
- * - Reads from `RateLimitService.getRules()` — the single source of truth for
- *   the active rule set. Both the startup `loadRules()` call and the hot-reload
- *   watcher updates this store via `setRules()`.
- * - Returns a shallow copy (guaranteed by `getRules()`), so callers cannot
- *   mutate the live rule store through the response object.
- * - Never reads from disk — this reflects what is *currently enforced*, which
- *   may differ from `rules.json` if a hot-reload is in progress.
- * - Wrapped in try/catch so an unexpected error becomes a structured 500
- *   instead of an unhandled exception that crashes the process.
  */
-export async function getAdminRules(req: Request, res: Response): Promise<void> {
+export async function getAdminRules(_req: Request, res: Response): Promise<void> {
   try {
     const rules = (await getRules()) as RuleConfig[];
 
@@ -112,33 +92,11 @@ export async function getAdminRules(req: Request, res: Response): Promise<void> 
   }
 }
 
-// ── POST handler ─────────────────────────────────────────────────────────────
-
 /**
- * POST /api/v1/admin/rules
- *
- * ⚠️  THIS IS THE ONLY ENDPOINT THAT WRITES TO DISK.
- *    All other endpoints are read-only or operate purely in memory.
- *
- * Request body (JSON):
- * ```json
- * { "rules": [ ...RuleConfig ] }
- * ```
- *
- * Lifecycle:
- *   1. Parse and validate the request body with Zod.
- *   2. Check for duplicate rule ids.
- *   3. Atomically write the validated rules to `rules.json` on disk.
- *      (Writes to a `.tmp` file then renames so a crash mid-write cannot
- *       produce a partially-written file that breaks the next hot-reload.)
- *   4. Persist the validated rule set into the shared Redis rules store.
- *      Rate-limiter instances subscribe for updates and apply the new config
- *      in memory without requiring a restart.
- *   5. Respond 201 with the validated rule set.
- *
+ * Replace the active Redis snapshot. Disk rules only seed an empty store.
  * Error contract:
  *   400  — body fails Zod validation, or duplicate ids detected
- *   500  — unexpected file system or Redis error
+ *   500  — unexpected Redis error
  */
 export async function postAdminRules(req: Request, res: Response): Promise<void> {
   const parseResult = AdminRulePayloadSchema.safeParse(req.body);
@@ -178,23 +136,6 @@ export async function postAdminRules(req: Request, res: Response): Promise<void>
   }
 
   try {
-    // Write to a `.tmp` sibling file first, then rename (atomic on POSIX).
-    // This prevents a partially-written `rules.json` from being read by the
-    // hot-reload watcher between the open() and close() syscalls.
-    const rulesPath = getRulesPath();
-    const tmpPath = `${rulesPath}.tmp`;
-    const json = JSON.stringify(payload.rules, null, 2);
-
-    fs.writeFileSync(tmpPath, json, 'utf-8');
-    fs.renameSync(tmpPath, rulesPath);
-
-    getRequestLogger(req).info({
-      message: 'Admin rules persisted to disk',
-      event: 'admin.rules.persisted',
-      ruleCount: payload.rules.length,
-      fileName: path.basename(rulesPath),
-    });
-
     await persistRulesToStore(payload.rules);
 
     const body: ApiResponse<RuleConfig[]> = {
